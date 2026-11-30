@@ -254,29 +254,37 @@ def _crear_moto_completa_urbana() -> EspecificacionesMoto:
 
 def test_integridad_casos_historicos_y_cuarentena_nd72300() -> None:
     """
-    Verifica que los 8 casos de data/casos_historicos.json (TUN-001 a TUN-008) están activos
-    (validado=True, en_cuarentena=False), tienen mediciones_taller con hash SHA-256 exacto,
-    y comprueba la cuarentena/rechazo de ND72300 mediante un caso sintético en tmp_path.
+    Verifica que los 60 casos de data/casos_historicos.json (TUN-001 a TUN-060, conservando
+    TUN-001 a TUN-008 intactos, con 54 casos activos y 6 en cuarentena) cumplen el esquema,
+    tienen mediciones_taller con hash SHA-256 exacto y ventana física segura, y comprueba la
+    cuarentena/rechazo de ND72300 mediante un caso sintético en tmp_path.
     """
     todos_casos = cargar_casos_json(solo_validados=False)
-    assert len(todos_casos) == 8
+    assert len(todos_casos) == 60
 
-    ids_esperados = [f"TUN-00{i}" for i in range(1, 9)]
+    ids_esperados = [f"TUN-{i:03d}" for i in range(1, 61)]
     ids = [c.id_caso for c in todos_casos]
     assert ids == ids_esperados
 
-    casos_activos = cargar_casos_json(solo_validados=True)
-    assert len(casos_activos) == 8
+    # Los 8 casos base (TUN-001 a TUN-008) deben seguir activos y validados
+    for c_base in todos_casos[:8]:
+        assert c_base.validado is True
+        assert c_base.en_cuarentena is False
 
-    for c in casos_activos:
-        assert c.validado is True
-        assert c.en_cuarentena is False
-        assert c.motivo_cuarentena is None
+    casos_activos = cargar_casos_json(solo_validados=True)
+    assert len(casos_activos) == 54
+
+    for c in todos_casos:
         assert c.especificaciones.datos_hardware_completos() == (True, [])
         validar_restricciones_fisicas(c.especificaciones, c.parametros_optimos, exigir_datos_hardware_completos=True)
         assert c.mediciones_taller is not None
         hash_esperado = calcular_hash_configuracion(c.especificaciones, c.parametros_optimos)
         assert c.mediciones_taller.hash_configuracion_probada == hash_esperado
+
+    for c in casos_activos:
+        assert c.validado is True
+        assert c.en_cuarentena is False
+        assert c.motivo_cuarentena is None
 
     # Testear lógica de cuarentena e importación con un caso sintético TUN-099 sobre ND72300 en el tmp_path aislado
     datos_tmp = json.loads(vs_mod.RUTA_CASOS_JSON.read_text(encoding="utf-8"))
@@ -295,7 +303,7 @@ def test_integridad_casos_historicos_y_cuarentena_nd72300() -> None:
 
     # Con en_cuarentena=True y validado=False, cargar_casos_json(solo_validados=True) debe excluir TUN-099
     activos_filtrados = cargar_casos_json(solo_validados=True)
-    assert len(activos_filtrados) == 8
+    assert len(activos_filtrados) == 54
     assert "TUN-099" not in [c.id_caso for c in activos_filtrados]
 
     # Si se intenta activar TUN-099 (135A/380A en ND72300) como validado=True, debe ser rechazado
@@ -450,9 +458,9 @@ def test_estructura_wiki_tecnica_sin_contradicciones() -> None:
 
 
 def test_inicializacion_sincronizacion_y_retirada_en_chroma() -> None:
-    """Verifica la inicialización de ChromaDB con los 8 casos activos y la eliminación automática de registros obsoletos al reindexar."""
+    """Verifica la inicialización de ChromaDB con los casos activos y la eliminación automática de registros obsoletos al reindexar."""
     conteo = inicializar_base_vectorial(forzar_reindexado=True)
-    assert conteo["casos_indexados"] == 8
+    assert conteo["casos_indexados"] == 54
     assert conteo["secciones_wiki_indexadas"] == 5
 
     # Inyectar artificialmente un documento fantasma ('TUN-999') en ChromaDB y verificar que reindexar lo elimina
@@ -467,7 +475,7 @@ def test_inicializacion_sincronizacion_y_retirada_en_chroma() -> None:
     assert "TUN-999" in (col_casos.get(include=[]).get("ids") or [])
 
     nuevo_conteo = inicializar_base_vectorial(forzar_reindexado=True)
-    assert nuevo_conteo["casos_indexados"] == 8
+    assert nuevo_conteo["casos_indexados"] == 54
     ids_tras_sync = col_casos.get(include=[]).get("ids") or []
     assert "TUN-999" not in ids_tras_sync
     for idx in range(1, 9):
@@ -628,7 +636,7 @@ def test_guardado_transaccional_idempotente_concurrencia_y_recuperacion_parcial(
         mediciones_taller=mediciones,
         exigir_datos_hardware_completos=True,
     )
-    assert caso_1.id_caso == caso_2.id_caso == "TUN-009"
+    assert caso_1.id_caso == caso_2.id_caso == "TUN-061"
 
     # 4. Simular fallo parcial de ChromaDB durante el guardado y verificar recuperación posterior
     fn_chroma_original = vs_mod.obtener_cliente_chroma
@@ -648,13 +656,13 @@ def test_guardado_transaccional_idempotente_concurrencia_y_recuperacion_parcial(
         notas_tecnicas="Medición real en banco de rodillos durante 25 minutos: estator 69.0°C.",
         mediciones_taller=med_parcial,
     )
-    assert caso_parcial.id_caso == "TUN-010"
+    assert caso_parcial.id_caso == "TUN-062"
     assert vs_mod.RUTA_PENDIENTES_SYNC.exists()
 
     # Restaurar ChromaDB (dentro del entorno aislado tmp_path) y ejecutar recuperar_indexaciones_pendientes()
     monkeypatch.setattr(vs_mod, "obtener_cliente_chroma", fn_chroma_original)
     info_rec = recuperar_indexaciones_pendientes()
-    assert "TUN-010" in info_rec["recuperados"]
+    assert "TUN-062" in info_rec["recuperados"]
     assert not vs_mod.RUTA_PENDIENTES_SYNC.exists()
 
     # 5. Prueba de concurrencia: 4 hilos guardando casos distintos simultáneamente
@@ -687,7 +695,7 @@ def test_guardado_transaccional_idempotente_concurrencia_y_recuperacion_parcial(
         ids_concurrentes = list(pool.map(_guardar_en_hilo, range(1, 5)))
 
     assert len(set(ids_concurrentes)) == 4
-    assert sorted(ids_concurrentes) == ["TUN-011", "TUN-012", "TUN-013", "TUN-014"]
+    assert sorted(ids_concurrentes) == ["TUN-063", "TUN-064", "TUN-065", "TUN-066"]
 
 
 def test_loopback_ollama_errores_y_dependencias_multiplataforma() -> None:
@@ -842,12 +850,12 @@ def test_integracion_ui_preajustes_y_autocompletado_hardware() -> None:
 
 def test_coherencia_datos_sinteticos_y_criterios_validado() -> None:
     """
-    Verifica la coherencia matemática y térmica de los 8 casos sintéticos en data/casos_historicos.json
+    Verifica la coherencia matemática y térmica de los casos sintéticos en data/casos_historicos.json
     (temperaturas dentro de límites declarados y huellas SHA-256 exactas) y que
     verificar_criterios_caso_validado rechace excesos térmicos o discrepancias de huella SHA-256.
     """
     casos = cargar_casos_json(solo_validados=True)
-    assert len(casos) == 8
+    assert len(casos) == 54
     for c in casos:
         verificar_criterios_caso_validado(c)
         assert c.mediciones_taller is not None
