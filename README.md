@@ -1,0 +1,97 @@
+# VoltTune AI — Asistente Local de Calibración para Controladoras EV
+
+**VoltTune AI** es una herramienta de ingeniería y soporte técnico diseñada para asistir en la parametrización de controladoras de motocicletas eléctricas (BLDC / PMSM) en taller. Combina recuperación semántica local (RAG) sobre documentación técnica e historial de configuraciones con un motor de validación determinista (*guardrails* físicos y térmicos).
+
+> **Nota sobre el origen del proyecto y los datos:** Este repositorio nació como un prototipo académico desarrollado en equipo y ha sido adaptado como proyecto de portfolio técnico. Todos los casos históricos, telemetrías de prueba, referencias de paquetes de baterías y manuales incluidos en `data/` son **100 % sintéticos** y emplean reglas físicas simplificadas con fines demostrativos.
+
+---
+
+## 1. Problema y Enfoque Técnico
+
+La puesta a punto de controladoras comerciales (**Fardriver**, **Votol**, **Sabvoton**, **Sevcon**) en vehículos eléctricos suele depender de pruebas de ensayo y error en banco o carretera y de hojas de cálculo dispersas. Un ajuste mal dimensionado en corriente de línea, corriente de fase, debilitamiento de campo (*Field Weakening*) o regeneración puede provocar cortes por BMS, bloqueos de rueda trasera o sobrecalentamiento en el bobinado del estator y la etapa MOSFET.
+
+**VoltTune AI** aborda este flujo en cuatro capas locales sin dependencia de APIs externas:
+
+1. **Auditoría de hardware y esquemas tipados (`database/schemas.py`):** Valida con Pydantic v2 las especificaciones del vehículo, límites declarados de BMS/controladora y coherencia térmica, vinculando cada configuración probada mediante una huella SHA-256 determinista (`hash_configuracion_probada`).
+2. **Persistencia vectorial sincronizada (`database/vector_store.py`):** Indexa en **ChromaDB** los casos validados (`TUN-001` a `TUN-008`) y las secciones del manual técnico (`data/wiki_tecnica.md`) usando embeddings locales con `nomic-embed-text`. Incluye sincronización incremental por huella SHA-256, exclusión automática de casos en cuarentena y cola de recuperación ante fallos parciales.
+3. **Motor RAG con guardrails físicos (`engine/rag_engine.py`):** Recupera casos similares y secciones del manual, consulta el modelo local `llama3.1` en **Ollama** (restringido estrictamente a interfaz *loopback*) y recorta cualquier parámetro fuera de la ventana física segura antes de presentarlo. Filtra citas inventadas y aplica abstención explícita cuando una consulta carece de soporte documental o excede el dominio técnico.
+4. **Interfaz operativa en Streamlit (`app/main.py`):** Permite consultar al asistente conversacional, inspeccionar y editar el hardware del vehículo, comparar curvas de entrega de corriente en rampa de aceleración (0–1000 ms), exportar órdenes de taller (`.md` / `.json`) y registrar nuevos ajustes validados.
+
+---
+
+## 2. Estructura del Proyecto
+
+```text
+volttune-ai/
+├── .streamlit/
+│   └── config.toml            # Configuración visual de Streamlit (tema claro)
+├── app/
+│   ├── assets/
+│   │   └── logo_volttune.svg  # Logotipo vectorial de la interfaz
+│   └── main.py                # Aplicación web interactiva en Streamlit
+├── data/
+│   ├── casos_historicos.json  # Dataset sintético de casos de calibración validados
+│   └── wiki_tecnica.md        # Manual técnico sintético de calibración y límites por controladora
+├── database/
+│   ├── __init__.py
+│   ├── schemas.py             # Modelos Pydantic v2, catálogo de controladoras y validación física
+│   └── vector_store.py        # Cliente ChromaDB, sincronización SHA-256 y guardado transaccional
+├── engine/
+│   ├── __init__.py
+│   └── rag_engine.py          # Orquestación RAG, guardrails deterministas y verificación de citas
+├── requirements.txt           # Dependencias de Python
+└── test_calidad.py            # Suite de pruebas unitarias, de integración y regresión (pytest)
+```
+
+---
+
+## 3. Requisitos e Instalación Local
+
+El sistema funciona íntegramente en local sobre macOS, Linux o Windows.
+
+### 3.1 Requisitos previos
+- **Python 3.10+**
+- **[Ollama](https://ollama.com/)** instalado y ejecutándose en local (`127.0.0.1:11434`).
+
+Descarga los modelos requeridos para embeddings e inferencia:
+
+```bash
+ollama pull nomic-embed-text
+ollama pull llama3.1
+```
+
+### 3.2 Configuración del entorno virtual
+
+Clona el repositorio y sitúa la terminal en la carpeta raíz (`volttune-ai`):
+
+- **macOS / Linux:**
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate
+  pip install -r requirements.txt
+  ```
+
+- **Windows (PowerShell):**
+  ```powershell
+  python -m venv .venv
+  .\.venv\Scripts\Activate.ps1
+  pip install -r requirements.txt
+  ```
+
+---
+
+## 4. Ejecución de Tests y Arranque
+
+### Suite de pruebas automatizadas
+La suite de `pytest` ejecuta 22 pruebas aisladas (utilizando directorios temporales `tmp_path`, instancias efímeras de ChromaDB y un cliente Ollama simulado en memoria para no alterar los datos del repositorio ni requerir conexión durante los tests):
+
+```bash
+pytest test_calidad.py -v
+```
+
+### Arranque de la interfaz Streamlit
+```bash
+streamlit run app/main.py
+```
+
+La aplicación estará disponible en `http://localhost:8501`.

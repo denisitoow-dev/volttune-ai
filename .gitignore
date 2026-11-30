@@ -1,0 +1,37 @@
+# Metadatos del sistema operativo (macOS)
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Metadatos del sistema operativo (Windows)
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Entornos virtuales de Python
+venv/
+.venv/
+env/
+ENV/
+
+# Caché de compilación y pruebas
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+
+# Variables de entorno locales
+.env
+
+# Base de datos vectorial local y archivos temporales de sincronización
+database/chroma_db/
+chroma_db/
+*.sqlite3
+*.lock
+data/.pending_chroma_sync.json
+data/.*.tmp.*
+
+# Configuración de editores e IDEs
+.vscode/
+.idea/
