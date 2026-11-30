@@ -19,7 +19,31 @@ La puesta a punto de controladoras comerciales (**Fardriver**, **Votol**, **Sabv
 
 ---
 
-## 2. Estructura del Proyecto
+## 2. Vista Previa de la Interfaz
+
+### Asistente Conversacional y Protocolo Guiado de Taller
+Recomendación de parámetros dentro de la ventana física segura con trazabilidad documental y lista de verificación paso a paso.
+
+![Asistente de calibración VoltTune AI](docs/screenshots/01_asistente.png)
+
+### Auditoría de Hardware y Especificaciones del Vehículo
+Configuración eléctrica del vehículo y límites declarados por componente (controladora, paquete de baterías, BMS y motor).
+
+![Especificaciones de la motocicleta y hardware](docs/screenshots/02_motocicleta.png)
+
+### Curvas de Entrega en Rampa y Márgenes de Hardware
+Simulación de entrega de corriente de fase (0–1000 ms), barras de utilización de bus DC / fase y exportación de órdenes de taller (`.md` / `.json`).
+
+![Curvas de respuesta de acelerador y comparativa](docs/screenshots/03_curvas.png)
+
+### Ajuste Fino, Telemetría de Prueba y Aprendizaje Continuo
+Validación física en tiempo real sobre deslizadores y registro transaccional de nuevas configuraciones probadas en taller con huella SHA-256.
+
+![Registro de pruebas y aprendizaje continuo](docs/screenshots/04_guardar_ajuste.png)
+
+---
+
+## 3. Estructura del Proyecto
 
 ```text
 volttune-ai/
@@ -45,6 +69,12 @@ volttune-ai/
 │   ├── __init__.py
 │   ├── schemas.py                 # Modelos Pydantic v2, catálogo de controladoras y validación física
 │   └── vector_store.py            # Cliente ChromaDB, sincronización SHA-256 y guardado transaccional
+├── docs/
+│   └── screenshots/               # Capturas de pantalla de las 4 vistas principales de la aplicación
+│       ├── 01_asistente.png
+│       ├── 02_motocicleta.png
+│       ├── 03_curvas.png
+│       └── 04_guardar_ajuste.png
 ├── engine/
 │   ├── __init__.py
 │   └── rag_engine.py              # Orquestación RAG, guardrails deterministas y verificación de citas
@@ -56,7 +86,7 @@ volttune-ai/
 
 ---
 
-## 3. Requisitos e Instalación Local
+## 4. Requisitos e Instalación Local
 
 El sistema funciona íntegramente en local sobre macOS, Linux o Windows.
 
@@ -91,7 +121,7 @@ Clona el repositorio y sitúa la terminal en la carpeta raíz (`volttune-ai`):
 
 ---
 
-## 4. Ejecución de Tests y Arranque
+## 5. Ejecución de Tests y Arranque
 
 ### Suite de pruebas automatizadas
 La suite de `pytest` ejecuta 24 pruebas aisladas (utilizando directorios temporales `tmp_path`, instancias efímeras de ChromaDB y un cliente Ollama simulado en memoria para no alterar los datos del repositorio ni requerir conexión durante los tests):
