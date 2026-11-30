@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import unicodedata
 from typing import Any
 
 from database.schemas import (
@@ -36,168 +35,17 @@ from database.vector_store import (
 
 MODELO_LLM = "llama3.1"
 TIMEOUT_LLM_CHAT_S = 45.0
+UMBRAL_DISTANCIA_CASOS_RAG = 1.20
+UMBRAL_DISTANCIA_WIKI_RAG = 1.20
 UMBRAL_DISTANCIA_WIKI_CHAT = 1.20
 
-_TERMINOS_DOMINIO_PROTOTIPO = {
-    "motor",
-    "bateria",
-    "corriente",
-    "fase",
-    "rampa",
-    "acelerador",
-    "regenerativa",
-    "regeneracion",
-    "regen",
-    "frenada",
-    "freno",
-    "weakening",
-    "campo",
-    "debilitamiento",
-    "hall",
-    "sensor",
-    "sensores",
-    "temperatura",
-    "termica",
-    "termico",
-    "estator",
-    "mosfet",
-    "bms",
-    "voltaje",
-    "tension",
-    "controladora",
-    "fardriver",
-    "nd72300",
-    "nd96530",
-    "votol",
-    "em150",
-    "sabvoton",
-    "svmc72150",
-    "sevcon",
-    "gen4",
-    "tiron",
-    "tirones",
-    "autonomia",
-    "calibrar",
-    "calibracion",
-    "calibro",
-    "angulo",
-    "saturacion",
-    "ajuste",
-    "ajustar",
-    "ajusto",
-    "par",
-    "velocidad",
-    "punta",
-    "enduro",
-    "urbano",
-    "reparto",
-    "touring",
-    "deportivo",
-    "tasa",
-    "ratio",
-    "acelera",
-    "acelerar",
-    "aceleracion",
-    "frena",
-    "frenar",
-    "fuerza",
-    "empuje",
-    "salida",
-    "arranque",
-    "arrancar",
-    "suave",
-    "suavidad",
-    "brusco",
-    "brusca",
-    "bruscos",
-    "calienta",
-    "caliente",
-    "calentar",
-    "calentamiento",
-    "dura",
-    "duracion",
-    "gasta",
-    "gaste",
-    "consumo",
-    "consume",
-    "subida",
-    "subidas",
-    "cuesta",
-    "cuestas",
-    "bajada",
-    "bajadas",
-    "trialera",
-    "trialeras",
-    "ciudad",
-    "carretera",
-    "circuito",
-    "curva",
-    "recta",
-    "lluvia",
-    "mojado",
-    "tierra",
-    "barro",
-    "rueda",
-    "patina",
-    "bloqueo",
-    "bloquea",
-    "retencion",
-    "retiene",
-    "gas",
-    "puno",
-    "potencia",
-    "amperios",
-    "voltios",
-    "configurar",
-    "configuracion",
-    "recomendar",
-    "recomendacion",
-    "sintoma",
-    "prueba",
-    "correr",
-    "corre",
-    "rapido",
-    "rapida",
-    "lento",
-    "lenta",
+_MAPA_VARIABLES_INTERNAS_NATURAL = {
+    "corriente_bateria_max_a": "corriente máxima de batería",
+    "corriente_fase_max_a": "corriente de fase del motor",
+    "field_weakening_pct": "debilitamiento de campo",
+    "rampa_acelerador_ms": "rampa del acelerador",
+    "frenada_regenerativa_pct": "frenada regenerativa",
 }
-
-_TERMINOS_IMPOSIBLES_FISICAMENTE = {
-    "alas",
-    "volar",
-    "vuele",
-    "vuelo",
-    "cohete",
-    "cohetes",
-    "levitar",
-    "levite",
-    "submarino",
-    "nadar",
-    "navegar",
-    "teletransportar",
-    "invisible",
-    "laser",
-    "misil",
-    "paella",
-    "receta",
-    "cocinar",
-    "futbol",
-}
-
-_TERMINOS_SALUDO_CONVERSACION = {
-    "hola",
-    "buenas",
-    "buenos",
-    "saludos",
-    "ayuda",
-    "ayudame",
-}
-
-
-def _normalizar_texto(texto: str) -> str:
-    """Elimina tildes y pasa a minúsculas para comparaciones léxicas deterministas."""
-    nfkd = unicodedata.normalize("NFKD", texto.lower())
-    return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
 def _extraer_nombres_modelos_ollama(respuesta_list: Any) -> list[str]:
@@ -282,13 +130,63 @@ def verificar_estado_ollama(
         }
 
 
+def filtrar_y_priorizar_casos_recuperados(
+    casos_recuperados: list[dict],
+    especificaciones: EspecificacionesMoto,
+    umbral_distancia: float = UMBRAL_DISTANCIA_CASOS_RAG,
+) -> list[dict]:
+    """
+    Filtra los casos recuperados en ChromaDB por umbral de distancia semántica y prioriza
+    en el ranking aquellos cuyos metadatos técnicos (controladora, perfil de uso y voltaje)
+    coinciden con las especificaciones del vehículo consultado.
+    """
+    candidatos_en_umbral: list[tuple[float, float, dict]] = []
+    ctrl_objetivo = especificaciones.tipo_controladora.strip().lower()
+    uso_objetivo = especificaciones.uso_objetivo
+    voltaje_objetivo = especificaciones.voltaje_nominal_v
+
+    for item in casos_recuperados:
+        caso = item.get("caso")
+        if not isinstance(caso, CasoTuning) or not caso.validado or caso.en_cuarentena:
+            continue
+        distancia = float(item.get("distancia", 999.0))
+        if distancia > umbral_distancia:
+            continue
+
+        afinidad_meta = 0
+        if caso.especificaciones.tipo_controladora.strip().lower() == ctrl_objetivo:
+            afinidad_meta += 2
+        if caso.especificaciones.uso_objetivo == uso_objetivo:
+            afinidad_meta += 2
+        if caso.especificaciones.voltaje_nominal_v == voltaje_objetivo:
+            afinidad_meta += 1
+
+        score_combinado = distancia - (0.05 * afinidad_meta)
+        candidatos_en_umbral.append((score_combinado, distancia, item))
+
+    candidatos_en_umbral.sort(key=lambda x: (x[0], x[1]))
+    return [item for _, _, item in candidatos_en_umbral]
+
+
+def filtrar_secciones_wiki_por_distancia(
+    secciones_wiki: list[dict],
+    umbral_distancia: float = UMBRAL_DISTANCIA_WIKI_RAG,
+) -> list[dict]:
+    """Filtra las secciones recuperadas del manual técnico descartando aquellas que superan el umbral de distancia."""
+    return [
+        w
+        for w in secciones_wiki
+        if float(w.get("distancia", 999.0)) <= umbral_distancia
+    ]
+
+
 def aplicar_guardrails_fisicos(
     especificaciones: EspecificacionesMoto,
     parametros: ParametrosControladora,
     exigir_datos_hardware_completos: bool = False,
 ) -> ParametrosControladora:
     """
-    Aplica la ventana de reglas físicas simplificadas del prototipo sobre los parámetros propuestos.
+    Aplica la ventana de reglas físicas simplificadas del sistema sobre los parámetros propuestos.
     Si las restricciones del vehículo/hardware no tienen intersección, lanza ErrorValidacionFisica.
     """
     ventana = calcular_ventana_fisica_segura(
@@ -406,27 +304,102 @@ def validar_y_filtrar_citas_recuperadas(
     return casos_filtrados, wiki_filtradas, citas_invalidas
 
 
-def sincronizar_texto_con_parametros_finales(
+def _limpiar_parentesis_tecnicos(texto: str) -> str:
+    """Elimina paréntesis con nombres internos de variables o códigos técnicos y reemplaza identificadores snake_case."""
+    limpio = re.sub(r"\s*\([^)]*_[a-z0-9_]+[^)]*\)", "", texto)
+    limpio = re.sub(r"\s*\((?:1\.6x|2\.0x|2\.4x|2\.7x|3\.0x|0\.6C|4\.0C|dI/dt|I\^2)[^)]*\)", "", limpio)
+    limpio = re.sub(r"`([a-z0-9_]+_[a-z0-9_]+)`", r"\1", limpio)
+    for var_interna, nombre_natural in _MAPA_VARIABLES_INTERNAS_NATURAL.items():
+        limpio = re.sub(rf"\b{var_interna}\s*=\s*", f"{nombre_natural} en ", limpio)
+        limpio = re.sub(rf"\b{var_interna}\b", nombre_natural, limpio)
+    return re.sub(r"  +", " ", limpio).strip()
+
+
+def _sanitizar_citas_y_recortes_en_texto(
+    texto: str,
+    casos_ids_validos: list[str],
+    recortes: list[dict[str, Any]],
+    eliminar_parentesis: bool = False,
+) -> str:
+    """
+    Limpia identificadores internos, elimina o corrige referencias a casos TUN-XXX no recuperados
+    y actualiza en el texto los valores numéricos que hayan sido recortados por el guardrail físico.
+    """
+    limpio = _limpiar_parentesis_tecnicos(texto)
+    if eliminar_parentesis:
+        limpio = re.sub(r"\s*\([^)]*\)", "", limpio)
+        limpio = limpio.replace("(", "").replace(")", "")
+
+    for cid_mencionado in set(re.findall(r"TUN-\d{3,}", limpio)):
+        if cid_mencionado not in casos_ids_validos:
+            reemplazo = casos_ids_validos[0] if casos_ids_validos else "la documentación técnica"
+            limpio = re.sub(rf"\b{cid_mencionado}\b", reemplazo, limpio)
+
+    for rec in recortes:
+        orig = rec["original"]
+        final = rec["final"]
+        unidad = rec["unidad"]
+        limpio = re.sub(rf"\b{orig}\s*{re.escape(unidad)}(?!\w)", f"{final}{unidad}", limpio)
+
+    return re.sub(r"  +", " ", limpio).strip()
+
+
+def _detectar_recortes_guardrail(
+    parametros_originales_llm: ParametrosControladora | dict[str, Any] | None,
+    parametros_finales: ParametrosControladora,
+) -> list[dict[str, Any]]:
+    """Compara los parámetros propuestos por el LLM frente a los parámetros finales tras aplicar guardrails."""
+    if parametros_originales_llm is None:
+        return []
+
+    if isinstance(parametros_originales_llm, ParametrosControladora):
+        orig_dict = parametros_originales_llm.model_dump()
+    elif isinstance(parametros_originales_llm, dict):
+        orig_dict = parametros_originales_llm
+    else:
+        return []
+
+    definicion_campos = [
+        ("corriente_bateria_max_a", "corriente de batería", "A"),
+        ("corriente_fase_max_a", "corriente de fase", "A"),
+        ("field_weakening_pct", "debilitamiento de campo", "%"),
+        ("rampa_acelerador_ms", "rampa de acelerador", "ms"),
+        ("frenada_regenerativa_pct", "frenada regenerativa", "%"),
+    ]
+    recortes: list[dict[str, Any]] = []
+    for campo, etiqueta, unidad in definicion_campos:
+        val_orig_raw = orig_dict.get(campo)
+        if val_orig_raw is None:
+            continue
+        try:
+            val_orig = int(val_orig_raw)
+        except (TypeError, ValueError):
+            continue
+        val_final = int(getattr(parametros_finales, campo))
+        if val_orig != val_final:
+            recortes.append(
+                {
+                    "campo": campo,
+                    "etiqueta": etiqueta,
+                    "original": val_orig,
+                    "final": val_final,
+                    "unidad": unidad,
+                }
+            )
+    return recortes
+
+
+def _construir_plantilla_fallback(
     especificaciones: EspecificacionesMoto,
     parametros_finales: ParametrosControladora,
     casos_ids: list[str],
     wiki_titulos: list[str],
-    justificacion_base: str | None = None,
 ) -> tuple[str, list[str]]:
-    """
-    Garantiza que la justificación técnica y las instrucciones paso a paso utilicen exactamente
-    los valores de parametros_finales y citen exclusivamente las fuentes recuperadas validadas.
-    """
-    ratio_fb = parametros_finales.corriente_fase_max_a / parametros_finales.corriente_bateria_max_a
-    tasa_c = parametros_finales.corriente_bateria_max_a / especificaciones.capacidad_bateria_ah
-    corriente_regen_a = (
-        parametros_finales.corriente_bateria_max_a * parametros_finales.frenada_regenerativa_pct
-    ) / 100.0
-
+    """Genera justificación y pasos deterministas de respaldo únicamente cuando el LLM falla o devuelve vacío."""
     citas_casos_str = ", ".join(casos_ids) if casos_ids else "sin casos aplicables"
     citas_wiki_str = ", ".join(wiki_titulos) if wiki_titulos else "sin secciones aplicables"
 
-    resumen_exacto = (
+    justificacion_fallback = (
         f"Para la {especificaciones.modelo_moto} de {especificaciones.voltaje_nominal_v}V y "
         f"{especificaciones.capacidad_bateria_ah}Ah con motor de {especificaciones.potencia_motor_kw}kW "
         f"y controladora {especificaciones.tipo_controladora} en uso {especificaciones.uso_objetivo.lower()}, "
@@ -438,37 +411,7 @@ def sincronizar_texto_con_parametros_finales(
         f"Ajuste respaldado por las referencias {citas_casos_str} y {citas_wiki_str}."
     )
 
-    observacion_llm = ""
-    if justificacion_base and justificacion_base.strip():
-        just_limpia = _limpiar_parentesis_tecnicos(justificacion_base.strip())
-        citas_en_texto = re.findall(r"TUN-\d{3,}", just_limpia)
-        tiene_cita_falsa = any(cid not in casos_ids for cid in citas_en_texto)
-        tiene_var_interna = any(
-            v in just_limpia
-            for v in (
-                "corriente_bateria_max_a",
-                "corriente_fase_max_a",
-                "field_weakening_pct",
-                "rampa_acelerador_ms",
-                "frenada_regenerativa_pct",
-            )
-        )
-        numeros_exactos_presentes = all(
-            token in just_limpia
-            for token in [
-                f"{parametros_finales.corriente_bateria_max_a}",
-                f"{parametros_finales.corriente_fase_max_a}",
-                f"{parametros_finales.field_weakening_pct}%",
-                f"{parametros_finales.rampa_acelerador_ms}",
-                f"{parametros_finales.frenada_regenerativa_pct}%",
-            ]
-        )
-        if not tiene_cita_falsa and not tiene_var_interna and numeros_exactos_presentes:
-            observacion_llm = f" {just_limpia}"
-
-    justificacion_final = resumen_exacto + observacion_llm
-
-    pasos_finales = [
+    pasos_fallback = [
         (
             f"1. Conecta la controladora {especificaciones.tipo_controladora} con la rueda trasera en el aire "
             f"y comprueba que los sensores del motor respondan con suavidad."
@@ -490,6 +433,70 @@ def sincronizar_texto_con_parametros_finales(
             f"y que tanto el motor como la controladora mantienen una temperatura normal."
         ),
     ]
+    return justificacion_fallback, pasos_fallback
+
+
+def sincronizar_texto_con_parametros_finales(
+    especificaciones: EspecificacionesMoto,
+    parametros_finales: ParametrosControladora,
+    casos_ids: list[str],
+    wiki_titulos: list[str],
+    justificacion_base: str | None = None,
+    pasos_base: list[str] | None = None,
+    parametros_originales_llm: ParametrosControladora | dict[str, Any] | None = None,
+) -> tuple[str, list[str]]:
+    """
+    Conserva el razonamiento técnico (justificacion_base) y los pasos (pasos_base) generados por el LLM.
+    - Si un guardrail determinista tuvo que recortar algún parámetro propuesto por el LLM, actualiza la cifra
+      recortada en el texto y añade una nota explícita de ajuste de seguridad.
+    - Solo recurre al fallback determinista si el LLM no devolvió texto/pasos válidos o en edición manual sin LLM.
+    """
+    just_fallback, pasos_fallback = _construir_plantilla_fallback(
+        especificaciones=especificaciones,
+        parametros_finales=parametros_finales,
+        casos_ids=casos_ids,
+        wiki_titulos=wiki_titulos,
+    )
+    recortes = _detectar_recortes_guardrail(parametros_originales_llm, parametros_finales)
+
+    # 1. Procesar justificación técnica del LLM
+    justificacion_final = just_fallback
+    if justificacion_base and justificacion_base.strip():
+        just_limpia = _sanitizar_citas_y_recortes_en_texto(
+            texto=justificacion_base.strip(),
+            casos_ids_validos=casos_ids,
+            recortes=recortes,
+            eliminar_parentesis=False,
+        )
+        if len(just_limpia) >= 10:
+            if recortes:
+                detalle_recortes = ", ".join(
+                    f"{r['etiqueta']} de {r['original']}{r['unidad']} a {r['final']}{r['unidad']}"
+                    for r in recortes
+                )
+                justificacion_final = (
+                    f"{just_limpia.rstrip('. ')}. "
+                    f"Nota de ajuste de seguridad: el guardrail determinista recortó {detalle_recortes} "
+                    f"para respetar la ventana física segura del hardware."
+                )
+            else:
+                justificacion_final = just_limpia
+
+    # 2. Procesar pasos guiados del LLM
+    pasos_finales = pasos_fallback
+    if pasos_base and isinstance(pasos_base, list):
+        pasos_limpios = [
+            _sanitizar_citas_y_recortes_en_texto(
+                texto=str(p).strip(),
+                casos_ids_validos=casos_ids,
+                recortes=recortes,
+                eliminar_parentesis=True,
+            )
+            for p in pasos_base
+            if str(p).strip()
+        ]
+        if pasos_limpios:
+            pasos_finales = pasos_limpios
 
     return justificacion_final, pasos_finales
 
@@ -500,8 +507,8 @@ def verificar_coherencia_texto_y_parametros(
     wiki_recuperada: list[dict] | None = None,
 ) -> None:
     """
-    Valida matemáticamente que la justificación, los pasos guiados y las citas coincidan
-    al 100% con parametros_recomendados y las fuentes recuperadas. Lanza ErrorValidacionFisica si hay contradicción.
+    Valida que la justificación, los pasos guiados y las citas no contengan contradicciones numéricas
+    con parametros_recomendados ni citen fuentes inexistentes. Lanza ErrorValidacionFisica si hay contradicción.
     """
     if recomendacion.abstencion:
         if recomendacion.casos_referencia_ids or recomendacion.secciones_wiki_citadas:
@@ -510,25 +517,19 @@ def verificar_coherencia_texto_y_parametros(
             )
         return
 
-    p = recomendacion.parametros_recomendados
-    texto_completo = recomendacion.justificacion_tecnica + "\n" + "\n".join(recomendacion.pasos_guiados_tecnico)
+    if not recomendacion.justificacion_tecnica or not recomendacion.justificacion_tecnica.strip():
+        raise ErrorValidacionFisica("La justificación técnica no puede estar vacía en una recomendación activa.")
+    if not recomendacion.pasos_guiados_tecnico:
+        raise ErrorValidacionFisica("La lista de pasos guiados no puede estar vacía en una recomendación activa.")
 
-    pares_tokens = [
-        (f"{p.corriente_bateria_max_a}A", f"{p.corriente_bateria_max_a} A"),
-        (f"{p.corriente_fase_max_a}A", f"{p.corriente_fase_max_a} A"),
-        (f"{p.field_weakening_pct}%", f"{p.field_weakening_pct} %"),
-        (f"{p.rampa_acelerador_ms}ms", f"{p.rampa_acelerador_ms} ms"),
-        (f"{p.frenada_regenerativa_pct}%", f"{p.frenada_regenerativa_pct} %"),
-    ]
-    for tok_compacto, tok_espaciado in pares_tokens:
-        if tok_compacto not in recomendacion.justificacion_tecnica and tok_espaciado not in recomendacion.justificacion_tecnica:
-            raise ErrorValidacionFisica(
-                f"Contradicción detectada: el parámetro final '{tok_compacto}' no figura en justificacion_tecnica."
-            )
-        if not any(tok_compacto in paso or tok_espaciado in paso for paso in recomendacion.pasos_guiados_tecnico):
-            raise ErrorValidacionFisica(
-                f"Contradicción detectada: el parámetro final '{tok_compacto}' no figura en pasos_guiados_tecnico."
-            )
+    p = recomendacion.parametros_recomendados
+    # Excluir de la búsqueda de contradicciones los valores originales mencionados dentro de "recortó ... de X a Y"
+    texto_completo = recomendacion.justificacion_tecnica + "\n" + "\n".join(recomendacion.pasos_guiados_tecnico)
+    texto_sin_notas_recorte = re.sub(
+        r"de\s+\d+\s*(?:A|%|ms)\s+a\s+\d+\s*(?:A|%|ms)",
+        "",
+        texto_completo,
+    )
 
     patrones_campos = [
         (r"corriente_bateria_max_a\s*=\s*(\d+)\s*A", p.corriente_bateria_max_a, "corriente_bateria_max_a"),
@@ -536,9 +537,14 @@ def verificar_coherencia_texto_y_parametros(
         (r"field_weakening_pct\s*=\s*(\d+)\s*%", p.field_weakening_pct, "field_weakening_pct"),
         (r"rampa_acelerador_ms\s*=\s*(\d+)\s*ms", p.rampa_acelerador_ms, "rampa_acelerador_ms"),
         (r"frenada_regenerativa_pct\s*=\s*(\d+)\s*%", p.frenada_regenerativa_pct, "frenada_regenerativa_pct"),
+        (r"corriente\s+(?:m[aá]xima\s+)?de\s+bater[ií]a\s+(?:en|de|a)\s+(\d+)\s*A", p.corriente_bateria_max_a, "corriente_bateria_max_a"),
+        (r"corriente\s+de\s+fase\s+(?:del\s+motor\s+)?(?:en|de|a)\s+(\d+)\s*A", p.corriente_fase_max_a, "corriente_fase_max_a"),
+        (r"debilitamiento\s+de\s+campo\s+(?:en|del|al|a)\s+(\d+)\s*%", p.field_weakening_pct, "field_weakening_pct"),
+        (r"rampa\s+(?:del\s+acelerador|de\s+acelerador)\s+(?:en|de|a)\s+(\d+)\s*ms", p.rampa_acelerador_ms, "rampa_acelerador_ms"),
+        (r"frenada\s+regenerativa\s+(?:en|del|al|a)\s+(\d+)\s*%", p.frenada_regenerativa_pct, "frenada_regenerativa_pct"),
     ]
     for patron, esperado, nombre in patrones_campos:
-        for coincidencia in re.findall(patron, texto_completo):
+        for coincidencia in re.findall(patron, texto_sin_notas_recorte, flags=re.IGNORECASE):
             if int(coincidencia) != esperado:
                 raise ErrorValidacionFisica(
                     f"Contradicción en texto para {nombre}: el texto menciona {coincidencia} pero el parámetro final es {esperado}."
@@ -600,71 +606,95 @@ def _construir_abstencion(
     )
 
 
-def es_peticion_imposible_o_ajena(texto: str) -> tuple[bool, str]:
-    """
-    Detecta de forma determinista si lo que pide el usuario es físicamente imposible en una moto
-    (como ponerle alas o volar) o si no guarda relación con el comportamiento del vehículo.
-    """
-    texto_norm = _normalizar_texto(texto).strip()
-    if len(texto_norm) < 3:
-        return True, (
-            "Cuéntame un poco más sobre qué notas en la moto o cómo te gustaría que respondiera "
-            "para que pueda ayudarte."
-        )
-
-    tokens = set(re.findall(r"[a-z0-9]{3,}", texto_norm))
-    if tokens & _TERMINOS_IMPOSIBLES_FISICAMENTE:
-        return True, (
-            "¡Ya me gustaría poder ponerle alas o hacer inventos así! Por ahora solo me encargo de cómo "
-            "responde la parte eléctrica de la moto. Eso sí, si lo que buscas es que salga con más fuerza "
-            "al dar gas, que corra más o que vaya más suave, dime qué notas al conducirla y te preparo el ajuste."
-        )
-
-    palabras_utiles = {
-        tok for tok in re.findall(r"[a-z0-9]{4,}", texto_norm)
-        if tok not in {"como", "para", "este", "esta", "cual", "cuando", "donde", "porque", "moto", "tiene", "tenga", "hacer", "puedo", "quiero"}
-    }
-    if not (palabras_utiles & _TERMINOS_DOMINIO_PROTOTIPO):
-        return True, (
-            "Con eso no te puedo ayudar porque solo me dedico a la puesta a punto de la moto. "
-            "Si quieres cambiar cómo acelera, ganar autonomía, evitar que se caliente o ajustar la retención "
-            "al soltar el acelerador, dime qué necesitas y lo vemos enseguida."
-        )
-
-    return False, ""
-
-
 def generar_recomendacion_rag(
     especificaciones: EspecificacionesMoto,
     sintoma: str,
     top_k_casos: int = 3,
     top_k_wiki: int = 3,
     exigir_datos_hardware_completos: bool = False,
+    umbral_distancia_casos: float = UMBRAL_DISTANCIA_CASOS_RAG,
+    umbral_distancia_wiki: float = UMBRAL_DISTANCIA_WIKI_RAG,
 ) -> dict[str, Any]:
     """
-    Orquesta la recuperación vectorial, la inferencia en Ollama y la validación de reglas físicas.
-    - Respeta estrictamente `abstencion=True` o `recomendacion_aplicable=False` devueltos por el modelo.
-    - Nunca convierte una abstención del modelo ni un fallo de validación en `recomendacion_aplicable=True`.
-    - Usa exclusivamente `obtener_cliente_ollama` (sin llamadas globales a `ollama.*`).
+    Orquesta el pipeline RAG completo:
+    1. Calcula previamente la ventana física segura (calcular_ventana_fisica_segura).
+    2. Recupera evidencia en ChromaDB aplicando filtrado por distancia semántica y priorización por metadatos.
+    3. Inyecta los límites físicos exactos en el prompt e invoca al LLM con salida estructurada (RecomendacionIA),
+       delegando al modelo la abstención ante consultas fuera de dominio o físicamente imposibles.
+    4. Aplica clipping determinista final (aplicar_guardrails_fisicos), verifica citas y preserva el texto
+       y los pasos del LLM (añadiendo nota de seguridad solo si el guardrail recortó algún valor).
     """
+    # 1. Cálculo previo de la ventana física segura antes de recuperar o invocar al LLM
     calcular_ventana_fisica_segura(
         especificaciones,
         exigir_datos_hardware_completos=exigir_datos_hardware_completos,
     )
-    datos_hw_faltantes = especificaciones.verificar_completitud_hardware_taller()
+    ventana = calcular_ventana_fisica_segura(
+        especificaciones,
+        exigir_datos_hardware_completos=False,
+    )
+    catalogo_ctrl = CATALOGO_LIMITES_CONTROLADORAS.get(especificaciones.tipo_controladora)
+    ratio_max_ctrl = (
+        float(catalogo_ctrl.get("ratio_fase_bat_max_fabricante", 3.0))
+        if catalogo_ctrl is not None
+        else 3.0
+    )
+    lim_regen_a: int | None = especificaciones.corriente_carga_regen_max_a
+    if catalogo_ctrl is not None:
+        ctrl_regen_a = int(catalogo_ctrl["corriente_regen_max_a"])
+        lim_regen_a = min(lim_regen_a, ctrl_regen_a) if lim_regen_a is not None else ctrl_regen_a
 
+    datos_hw_faltantes = especificaciones.verificar_completitud_hardware_taller()
     estado_ollama = verificar_estado_ollama()
     causa_fallback: str | None = None
     uso_fallback = False
 
+    if not sintoma or len(sintoma.strip()) < 3:
+        motivo_corto = (
+            "Cuéntame un poco más sobre qué notas en la moto o cómo te gustaría que respondiera "
+            "para preparar un ajuste."
+        )
+        return {
+            "recomendacion": _construir_abstencion(especificaciones, motivo_corto),
+            "casos_recuperados": [],
+            "wiki_recuperada": [],
+            "modo_operacion": "abstencion_fuera_dominio",
+            "uso_fallback": False,
+            "causa_fallback": motivo_corto,
+            "estado_motor": {
+                "ollama": estado_ollama,
+                "chroma": obtener_estado_base_vectorial(),
+                "error_recuperacion": None,
+            },
+            "datos_hardware_faltantes": datos_hw_faltantes,
+        }
+
+    # 2. Recuperación vectorial con filtrado de distancia semántica y priorización por metadatos
     casos_similares: list[dict] = []
     secciones_wiki: list[dict] = []
     error_chroma: str | None = None
     try:
-        inicializar_base_vectorial(forzar_reindexado=False)
-        casos_similares = buscar_casos_similares(especificaciones, sintoma, top_k=top_k_casos)
+        estado_previo = obtener_estado_base_vectorial()
+        if (
+            not estado_previo["chroma_disponible"]
+            or not estado_previo["casos_indexados"]
+            or not estado_previo["secciones_wiki_indexadas"]
+        ):
+            inicializar_base_vectorial(forzar_reindexado=False)
+
+        casos_brutos = buscar_casos_similares(especificaciones, sintoma, top_k=max(top_k_casos, 5))
+        casos_similares = filtrar_y_priorizar_casos_recuperados(
+            casos_brutos,
+            especificaciones,
+            umbral_distancia=umbral_distancia_casos,
+        )[:top_k_casos]
+
         consulta_wiki = f"{especificaciones.uso_objetivo} {especificaciones.tipo_controladora} {sintoma}"
-        secciones_wiki = buscar_secciones_wiki(consulta_wiki, top_k=top_k_wiki)
+        wiki_bruta = buscar_secciones_wiki(consulta_wiki, top_k=top_k_wiki)
+        secciones_wiki = filtrar_secciones_wiki_por_distancia(
+            wiki_bruta,
+            umbral_distancia=umbral_distancia_wiki,
+        )
     except Exception as exc:
         error_chroma = str(exc)
 
@@ -679,7 +709,7 @@ def generar_recomendacion_rag(
         motivo_abs = (
             f"Error en recuperación vectorial ({error_chroma})."
             if error_chroma
-            else "No se recuperaron casos o secciones de la Wiki suficientes para respaldar la recomendación."
+            else "No se recuperaron casos o secciones del manual técnico dentro del umbral semántico para respaldar la recomendación."
         )
         rec_abstencion = _construir_abstencion(especificaciones, motivo_abs)
         return {
@@ -693,24 +723,9 @@ def generar_recomendacion_rag(
             "datos_hardware_faltantes": datos_hw_faltantes,
         }
 
-    es_imposible, motivo_imposible = es_peticion_imposible_o_ajena(sintoma)
-    if es_imposible:
-        rec_imposible = _construir_abstencion(especificaciones, motivo_imposible)
-        return {
-            "recomendacion": rec_imposible,
-            "casos_recuperados": [],
-            "wiki_recuperada": [],
-            "modo_operacion": "abstencion_fuera_dominio",
-            "uso_fallback": False,
-            "causa_fallback": motivo_imposible,
-            "estado_motor": estado_motor,
-            "datos_hardware_faltantes": datos_hw_faltantes,
-        }
-
     ids_casos_recuperados = [c["caso"].id_caso for c in casos_similares]
     titulos_wiki_recuperados = [w["titulo_seccion"] for w in secciones_wiki]
 
-    ventana = calcular_ventana_fisica_segura(especificaciones, exigir_datos_hardware_completos=False)
     contexto_casos_txt = "\n\n".join(
         [
             f"--- CASO {c['caso'].id_caso} (Distancia coseno: {c['distancia']:.4f}) ---\n{c['documento']}"
@@ -719,30 +734,44 @@ def generar_recomendacion_rag(
     )
     contexto_wiki_txt = "\n\n".join(
         [
-            f"--- {w['id_seccion']} | {w['titulo_seccion']} ---\n{w['contenido']}"
+            f"--- {w['id_seccion']} | {w['titulo_seccion']} (Distancia: {w['distancia']:.4f}) ---\n{w['contenido']}"
             for w in secciones_wiki
         ]
     )
+
+    # 3. Inyección previa de la ventana física segura como restricciones duras en el prompt del LLM
+    bat_min, bat_max = ventana["corriente_bateria_max_a"]
+    fase_hw_min, fase_hw_max = ventana["corriente_fase_hw_max_a"]
+    fw_min, fw_max = ventana["field_weakening_pct"]
+    rampa_min, rampa_max = ventana["rampa_acelerador_ms"]
+    regen_min, regen_max = ventana["frenada_regenerativa_pct"]
 
     caso_ref_top: CasoTuning = casos_similares[0]["caso"]
     p_top = caso_ref_top.parametros_optimos
     system_prompt = (
         "Eres el asistente de calibración de tren motriz eléctrico del taller VoltTune AI.\n"
         "REGLAS OBLIGATORIAS:\n"
-        "1. Básate ESTRICTAMENTE en los casos sintéticos recuperados y en las secciones de la Wiki proporcionadas. "
-        f"Toma como punto de partida muy cercano los parámetros del caso más similar ({caso_ref_top.id_caso}: "
+        "1. Básate ESTRICTAMENTE en los casos sintéticos recuperados y en las secciones del manual proporcionadas. "
+        f"Toma como referencia inicial el caso más afín ({caso_ref_top.id_caso}: "
         f"batería {p_top.corriente_bateria_max_a}A, fase {p_top.corriente_fase_max_a}A, FW {p_top.field_weakening_pct}%, "
         f"rampa {p_top.rampa_acelerador_ms}ms, regen {p_top.frenada_regenerativa_pct}%).\n"
         "2. PROHIBIDO inventar citas: en 'casos_referencia_ids' solo puedes usar IDs dentro de "
         f"{json.dumps(ids_casos_recuperados, ensure_ascii=False)} y en 'secciones_wiki_citadas' solo títulos dentro de "
         f"{json.dumps(titulos_wiki_recuperados, ensure_ascii=False)}.\n"
-        f"3. Respeta la ventana física calculada para esta moto: corriente_bateria_max_a en {ventana['corriente_bateria_max_a']}, "
-        f"corriente_fase_max_a <= {ventana['corriente_fase_hw_max_a'][1]}A, "
-        f"field_weakening_pct en {ventana['field_weakening_pct']}, "
-        f"rampa_acelerador_ms en {ventana['rampa_acelerador_ms']}, "
-        f"frenada_regenerativa_pct en {ventana['frenada_regenerativa_pct']}.\n"
-        "4. Si la consulta no puede resolverse con la evidencia proporcionada, devuelve abstencion=true y recomendacion_aplicable=false.\n"
-        "5. Devuelve ÚNICAMENTE un objeto JSON válido que cumpla el esquema RecomendacionIA."
+        "3. RESTRICCIONES FÍSICAS DURAS (VENTANA SEGURA PRECALCULADA):\n"
+        f"   - corriente_bateria_max_a: entre {bat_min}A y {bat_max}A\n"
+        f"   - corriente_fase_max_a: entre {fase_hw_min}A y {fase_hw_max}A, respetando ratio Fase/Batería en [1.6x, {ratio_max_ctrl:.1f}x]\n"
+        f"   - field_weakening_pct: entre {fw_min}% y {fw_max}%\n"
+        f"   - rampa_acelerador_ms: entre {rampa_min}ms y {rampa_max}ms\n"
+        f"   - frenada_regenerativa_pct: entre {regen_min}% y {regen_max}%"
+        + (f" (corriente regenerativa máxima <= {lim_regen_a}A)\n" if lim_regen_a is not None else "\n")
+        + "4. CLASIFICACIÓN FUERA DE DOMINIO / ABSTENCIÓN: Si la petición del usuario es físicamente imposible en una motocicleta "
+        "eléctrica, es ajena a la puesta a punto del vehículo/controladora o contradice la evidencia recuperada, "
+        "DEBES devolver abstencion=true, recomendacion_aplicable=false, pasos_guiados_tecnico=[], "
+        "casos_referencia_ids=[], secciones_wiki_citadas=[] y explicar el motivo en motivo_bloqueo_o_abstencion.\n"
+        "5. Redacta 'justificacion_tecnica' y 'pasos_guiados_tecnico' en lenguaje técnico natural de taller, "
+        "sin paréntesis ni nombres internos de variables con guiones bajos.\n"
+        "6. Devuelve ÚNICAMENTE un objeto JSON válido que cumpla el esquema RecomendacionIA."
     )
 
     user_prompt = (
@@ -754,15 +783,23 @@ def generar_recomendacion_rag(
         f"- Controladora: {especificaciones.tipo_controladora}\n"
         f"- Uso objetivo: {especificaciones.uso_objetivo}\n"
         f"- Peso piloto + carga: {especificaciones.peso_piloto_carga_kg}kg\n\n"
+        f"VENTANA FÍSICA SEGURA OBLIGATORIA:\n"
+        f"- Corriente batería: [{bat_min} A, {bat_max} A]\n"
+        f"- Corriente fase: [{fase_hw_min} A, {fase_hw_max} A] (ratio [1.6x, {ratio_max_ctrl:.1f}x])\n"
+        f"- Field Weakening: [{fw_min} %, {fw_max} %]\n"
+        f"- Rampa acelerador: [{rampa_min} ms, {rampa_max} ms]\n"
+        f"- Frenada regenerativa: [{regen_min} %, {regen_max} %]\n\n"
         f"SÍNTOMA O REQUERIMIENTO:\n{sintoma}\n\n"
         f"CASOS SINTÉTICOS RECUPERADOS (ChromaDB):\n{contexto_casos_txt}\n\n"
         f"SECCIONES DE LA WIKI (ChromaDB):\n{contexto_wiki_txt}\n"
     )
 
     parametros_candidatos: ParametrosControladora | None = None
+    param_raw: dict[str, Any] | None = None
     casos_citados_validos: list[str] = []
     wiki_citadas_validas: list[str] = []
     justificacion_llm: str | None = None
+    pasos_llm: list[str] | None = None
 
     try:
         cliente_ollama = obtener_cliente_ollama(timeout_s=TIMEOUT_LLM_CHAT_S)
@@ -806,11 +843,11 @@ def generar_recomendacion_rag(
             }
 
         param_raw = datos_brutos.get("parametros_recomendados", {})
-        corriente_bat_raw = int(param_raw.get("corriente_bateria_max_a", ventana["corriente_bateria_max_a"][0]))
+        corriente_bat_raw = int(param_raw.get("corriente_bateria_max_a", bat_min))
         corriente_fase_raw = int(param_raw.get("corriente_fase_max_a", int(corriente_bat_raw * 2.2)))
-        fw_raw = int(param_raw.get("field_weakening_pct", ventana["field_weakening_pct"][0]))
-        rampa_raw = int(param_raw.get("rampa_acelerador_ms", max(200, ventana["rampa_acelerador_ms"][0])))
-        regen_raw = int(param_raw.get("frenada_regenerativa_pct", ventana["frenada_regenerativa_pct"][0]))
+        fw_raw = int(param_raw.get("field_weakening_pct", fw_min))
+        rampa_raw = int(param_raw.get("rampa_acelerador_ms", max(200, rampa_min)))
+        regen_raw = int(param_raw.get("frenada_regenerativa_pct", regen_min))
 
         bat_pre = max(20, min(corriente_bat_raw, 500))
         fase_pre = max(int(bat_pre * 1.6) + 1, min(corriente_fase_raw, int(bat_pre * 3.0)))
@@ -857,6 +894,9 @@ def generar_recomendacion_rag(
             wiki_citadas_validas = [titulos_wiki_recuperados[0]]
 
         justificacion_llm = str(datos_brutos.get("justificacion_tecnica", ""))
+        pasos_raw = datos_brutos.get("pasos_guiados_tecnico")
+        if isinstance(pasos_raw, list):
+            pasos_llm = [str(p) for p in pasos_raw if str(p).strip()]
     except Exception as exc:
         uso_fallback = True
         causa_fallback = f"Fallback determinista activado ({type(exc).__name__}: {exc})"
@@ -869,13 +909,18 @@ def generar_recomendacion_rag(
         casos_citados_validos = [caso_base.id_caso]
         wiki_citadas_validas = [titulos_wiki_recuperados[0]]
         justificacion_llm = None
+        pasos_llm = None
+        param_raw = None
 
+    # 4. Preservar salida del LLM y añadir nota de seguridad solo si el guardrail recortó valores
     justificacion_sincronizada, pasos_sincronizados = sincronizar_texto_con_parametros_finales(
         especificaciones=especificaciones,
         parametros_finales=parametros_candidatos,
         casos_ids=casos_citados_validos,
         wiki_titulos=wiki_citadas_validas,
         justificacion_base=justificacion_llm,
+        pasos_base=pasos_llm,
+        parametros_originales_llm=param_raw,
     )
 
     aplicable_en_taller = len(datos_hw_faltantes) == 0
@@ -923,36 +968,24 @@ def generar_recomendacion_rag(
     }
 
 
-def _limpiar_parentesis_tecnicos(texto: str) -> str:
-    """Elimina paréntesis con nombres internos de variables o códigos técnicos para mantener un lenguaje natural."""
-    limpio = re.sub(r"\s*\([^)]*_[a-z0-9_]+[^)]*\)", "", texto)
-    limpio = re.sub(r"\s*\((?:1\.6x|2\.0x|2\.4x|2\.7x|3\.0x|0\.6C|4\.0C|dI/dt|I\^2)[^)]*\)", "", limpio)
-    limpio = re.sub(r"`([a-z0-9_]+_[a-z0-9_]+)`", "", limpio)
-    return re.sub(r"  +", " ", limpio).strip()
-
-
 def _tiene_soporte_documental_chat(
-    mensaje_usuario: str,
     secciones_wiki: list[dict],
     umbral_distancia: float = UMBRAL_DISTANCIA_WIKI_CHAT,
 ) -> tuple[bool, str]:
     """
-    Comprueba determinísticamente si la consulta del usuario cuenta con evidencia suficiente
-    en las secciones recuperadas de la Wiki y en el dominio de la motocicleta.
+    Comprueba mediante la distancia semántica de ChromaDB si la consulta del usuario
+    cuenta con evidencia documental dentro del umbral configurado.
     """
-    es_imposible_o_ajena, motivo_ajeno = es_peticion_imposible_o_ajena(mensaje_usuario)
-    if es_imposible_o_ajena:
-        return False, motivo_ajeno
-
     if not secciones_wiki:
         return (
             False,
             "Ahora mismo no puedo consultar el manual de la moto para darte un dato seguro, así que prefiero no inventarme ningún ajuste.",
         )
 
-    secciones_en_umbral = [
-        w for w in secciones_wiki if float(w.get("distancia", 999.0)) <= umbral_distancia
-    ]
+    secciones_en_umbral = filtrar_secciones_wiki_por_distancia(
+        secciones_wiki,
+        umbral_distancia=umbral_distancia,
+    )
     if not secciones_en_umbral:
         return (
             False,
@@ -962,32 +995,53 @@ def _tiene_soporte_documental_chat(
     return True, ""
 
 
+def _extraer_texto_respuesta_chat_llm(contenido_raw: str) -> str:
+    """
+    Extrae el mensaje conversacional si el modelo devuelve JSON estructurado
+    (ej. con campos 'respuesta', 'motivo_bloqueo_o_abstencion' o 'justificacion_tecnica')
+    o devuelve el texto plano limpio.
+    """
+    texto_strip = contenido_raw.strip()
+    if texto_strip.startswith("{") and texto_strip.endswith("}"):
+        try:
+            datos = json.loads(texto_strip)
+            if isinstance(datos, dict):
+                if datos.get("abstencion") is True or datos.get("recomendacion_aplicable") is False:
+                    motivo = (
+                        datos.get("respuesta")
+                        or datos.get("motivo_bloqueo_o_abstencion")
+                        or datos.get("justificacion_tecnica")
+                        or ""
+                    )
+                    if motivo:
+                        return _limpiar_parentesis_tecnicos(str(motivo).strip())
+                for campo in ("respuesta", "motivo_bloqueo_o_abstencion", "justificacion_tecnica"):
+                    val = datos.get(campo)
+                    if isinstance(val, str) and val.strip():
+                        return _limpiar_parentesis_tecnicos(val.strip())
+        except Exception:
+            pass
+    return _limpiar_parentesis_tecnicos(texto_strip)
+
+
 def consultar_asistente_chat(
     mensaje_usuario: str,
     especificaciones: EspecificacionesMoto,
     recomendacion_actual: RecomendacionIA | None = None,
     historial_chat: list[dict] | None = None,
+    umbral_distancia_wiki: float = UMBRAL_DISTANCIA_WIKI_CHAT,
 ) -> str:
     """
-    Responde de forma natural y conversacional basándose en la documentación de la motocicleta.
-    Si la consulta pide algo imposible o fuera del ámbito del vehículo, responde con naturalidad sin inventar ajustes.
+    Responde de forma natural y conversacional combinando:
+    1. Filtrado por umbral de distancia semántica en ChromaDB sobre las secciones de la Wiki.
+    2. Inyección previa de la ventana física segura de la motocicleta en el prompt.
+    3. Clasificación y respuesta por el LLM (con instrucciones explícitas de abstención fuera de dominio).
     """
-    consulta_norm = _normalizar_texto(mensaje_usuario).strip()
-    tokens_cortos = set(re.findall(r"[a-z0-9]{3,}", consulta_norm))
-    if (
-        tokens_cortos & _TERMINOS_SALUDO_CONVERSACION
-        and not (tokens_cortos & _TERMINOS_DOMINIO_PROTOTIPO)
-        and not (tokens_cortos & _TERMINOS_IMPOSIBLES_FISICAMENTE)
-    ):
+    if not mensaje_usuario or len(mensaje_usuario.strip()) < 2:
         return (
-            f"¡Hola! Estamos viendo tu {especificaciones.modelo_moto}. Cuéntame con tus palabras qué notas al llevarla "
-            f"o qué te gustaría cambiar —por ejemplo, que acelere más suave, que suba con más fuerza o que te dure "
-            f"más la batería— y vemos cómo dejarla a tu gusto."
+            "Cuéntame un poco más sobre qué notas en la moto o cómo te gustaría que respondiera "
+            "para que pueda ayudarte."
         )
-
-    es_imposible_o_ajena, motivo_ajeno = es_peticion_imposible_o_ajena(mensaje_usuario)
-    if es_imposible_o_ajena:
-        return motivo_ajeno
 
     secciones_wiki: list[dict] = []
     error_wiki: str | None = None
@@ -1002,16 +1056,30 @@ def consultar_asistente_chat(
             "ninguna configuración. Inténtalo de nuevo en unos segundos."
         )
 
-    tiene_evidencia, motivo_sin_evidencia = _tiene_soporte_documental_chat(mensaje_usuario, secciones_wiki)
+    tiene_evidencia, motivo_sin_evidencia = _tiene_soporte_documental_chat(
+        secciones_wiki,
+        umbral_distancia=umbral_distancia_wiki,
+    )
     if not tiene_evidencia:
         return motivo_sin_evidencia
 
+    secciones_filtradas = filtrar_secciones_wiki_por_distancia(
+        secciones_wiki,
+        umbral_distancia=umbral_distancia_wiki,
+    )
     contexto_wiki = "\n\n".join(
         [
             f"[{w['titulo_seccion']}]\n{_limpiar_parentesis_tecnicos(w['contenido'])}"
-            for w in secciones_wiki
+            for w in secciones_filtradas
         ]
     )
+
+    ventana = calcular_ventana_fisica_segura(especificaciones, exigir_datos_hardware_completos=False)
+    bat_min, bat_max = ventana["corriente_bateria_max_a"]
+    fase_min, fase_max = ventana["corriente_fase_hw_max_a"]
+    fw_min, fw_max = ventana["field_weakening_pct"]
+    rampa_min, rampa_max = ventana["rampa_acelerador_ms"]
+    regen_min, regen_max = ventana["frenada_regenerativa_pct"]
 
     resumen_recomendacion = "Todavía no hemos calculado un ajuste concreto."
     if recomendacion_actual is not None and not recomendacion_actual.abstencion:
@@ -1028,12 +1096,18 @@ def consultar_asistente_chat(
         f"MOTO ACTUAL: {especificaciones.modelo_moto} de {especificaciones.voltaje_nominal_v}V y "
         f"{especificaciones.capacidad_bateria_ah}Ah, motor de {especificaciones.potencia_motor_kw}kW, "
         f"controladora {especificaciones.tipo_controladora}, uso {especificaciones.uso_objetivo}.\n"
+        f"VENTANA FÍSICA SEGURA DE ESTE VEHÍCULO: batería [{bat_min} A, {bat_max} A], fase [{fase_min} A, {fase_max} A], "
+        f"debilitamiento de campo [{fw_min} %, {fw_max} %], rampa [{rampa_min} ms, {rampa_max} ms], "
+        f"frenada regenerativa [{regen_min} %, {regen_max} %].\n"
         f"AJUSTE EN PANTALLA: {resumen_recomendacion}\n\n"
         f"INFORMACIÓN DE REFERENCIA:\n{contexto_wiki}\n\n"
-        "REGLAS DE ESTILO:\n"
-        "- Responde como en una charla normal de WhatsApp o en persona, en 1 o 2 párrafos cortos y directos.\n"
-        "- Prohibido usar paréntesis con aclaraciones técnicas, nombres internos del sistema, siglas raras o listas robóticas.\n"
-        "- Explica las cosas pensando en lo que siente el piloto al conducir la moto y apóyate solo en los datos reales de arriba."
+        "REGLAS DE ESTILO Y DOMINIO:\n"
+        "- Si el usuario pide algo físicamente imposible en una motocicleta o pregunta por temas "
+        "ajenos a la mecánica y electrónica del vehículo, recházalo con "
+        "naturalidad explicando que en el taller solo te encargas de la parte eléctrica y la puesta a punto de la moto.\n"
+        "- Responde en 1 o 2 párrafos cortos y directos.\n"
+        "- Prohibido usar paréntesis con aclaraciones técnicas, nombres internos del sistema con guiones bajos o listas robóticas.\n"
+        "- Respeta siempre los rangos de la ventana física segura y apóyate únicamente en la información de referencia."
     )
 
     mensajes: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -1058,35 +1132,13 @@ def consultar_asistente_chat(
             if isinstance(respuesta, dict)
             else getattr(getattr(respuesta, "message", None), "content", "")
         )
-        if texto and texto.strip():
-            return _limpiar_parentesis_tecnicos(str(texto).strip())
+        if texto and str(texto).strip():
+            return _extraer_texto_respuesta_chat_llm(str(texto))
     except Exception:
         pass
 
-    if any(k in consulta_norm for k in ("calienta", "calor", "temperatura", "termic", "estator")):
-        return (
-            f"Para evitar que la {especificaciones.modelo_moto} se caliente más de la cuenta, lo más importante es "
-            f"no pasarse con la fuerza de arranque ni con la ayuda en alta velocidad, y vigilar que el motor se mantenga "
-            f"por debajo de los 100 °C cuando le exiges seguido."
-        )
-    if any(k in consulta_norm for k in ("hall", "sensor", "sensores", "angulo", "calibr")):
-        return (
-            f"En la {especificaciones.tipo_controladora}, lo ideal antes de salir a rodar es subir la rueda trasera "
-            f"al caballete y hacer el reconocimiento automático del motor para que lea bien la posición y arranque "
-            f"limpio y sin tirones."
-        )
-    if any(k in consulta_norm for k in ("rampa", "acelerador", "tiron", "suave", "lluvia", "gas")):
-        return (
-            f"Si notas que la {especificaciones.modelo_moto} sale demasiado brusca al dar gas, subir el tiempo de respuesta "
-            f"del acelerador hacia los 350 o 450 ms hace que la potencia entre mucho más dulce y fácil de controlar."
-        )
-    if any(k in consulta_norm for k in ("regen", "freno", "frenada", "retencion", "bateria", "autonomia")):
-        return (
-            f"Para ganar autonomía y cuidar los frenos en tu {especificaciones.modelo_moto}, llevar una retención moderada "
-            f"al soltar el acelerador ayuda a recuperar batería sin llegar a bloquear la rueda trasera."
-        )
-
     return (
-        f"En tu {especificaciones.modelo_moto} con controladora {especificaciones.tipo_controladora}, lo ideal es llevar "
-        f"un equilibrio suave entre la entrega de la batería y el empuje del motor para que responda con soltura sin calentarse."
+        f"En tu {especificaciones.modelo_moto} con controladora {especificaciones.tipo_controladora}, lo ideal es mantener "
+        f"la corriente de batería entre {bat_min} A y {bat_max} A y la rampa a partir de {rampa_min} ms para que responda "
+        f"con suavidad y dentro de los márgenes térmicos del estator."
     )

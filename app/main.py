@@ -45,7 +45,6 @@ from engine import (
     MODELO_LLM,
     aplicar_guardrails_fisicos,
     consultar_asistente_chat,
-    es_peticion_imposible_o_ajena,
     generar_recomendacion_rag,
     sincronizar_texto_con_parametros_finales,
     verificar_coherencia_texto_y_parametros,
@@ -1132,26 +1131,9 @@ def renderizar_pestana_chat(
         es_calculo_directo = entrada_final.startswith("CALCULAR_RAG::")
         texto_limpio = entrada_final.replace("CALCULAR_RAG::", "").strip()
         es_pregunta = texto_limpio.startswith("¿") or texto_limpio.endswith("?")
-        es_imposible_o_ajena, _ = es_peticion_imposible_o_ajena(texto_limpio)
         historial_previo = list(st.session_state.get("historial_chat", []))
 
-        # Si el usuario pide algo imposible (ej. "quiero que tenga alas") o ajeno a la moto,
-        # respondemos como en una conversación normal y ocultamos cualquier tarjeta o paso de configuración
-        if not es_calculo_directo and es_imposible_o_ajena:
-            st.session_state["resultado_rag"] = None
-            st.session_state["especificaciones_actuales"] = None
-            respuesta_conversacional = consultar_asistente_chat(
-                mensaje_usuario=texto_limpio,
-                especificaciones=especificaciones,
-                recomendacion_actual=None,
-                historial_chat=historial_previo,
-            )
-            st.session_state["historial_chat"] = historial_previo + [
-                {"role": "user", "content": texto_limpio},
-                {"role": "assistant", "content": respuesta_conversacional},
-            ]
-            st.rerun()
-        elif es_calculo_directo or not es_pregunta:
+        if es_calculo_directo or not es_pregunta:
             try:
                 with st.spinner("Preparando ajuste..."):
                     nuevo_res = ejecutar_calculo_rag_en_sesion(

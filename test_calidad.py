@@ -103,29 +103,89 @@ class FakeOllamaClient:
         if self.respuesta_chat_personalizada is not None:
             return {"message": {"content": json.dumps(self.respuesta_chat_personalizada, ensure_ascii=False)}}
 
-        # Respuesta simulada estructurada por defecto (toma el primer caso recuperado presente en el prompt)
         import re as _re
+
         texto_prompt = " ".join(m.get("content", "") for m in messages)
+        ultimo_mensaje = (messages[-1].get("content", "") if messages else "").lower()
+
+        # Simular decisión estructurada del LLM ante consultas fuera de dominio o físicamente imposibles en los tests
+        es_consulta_fuera_dominio_mock = any(
+            token in ultimo_mensaje for token in ("quiero que tenga alas", "paella valenciana")
+        )
+        if es_consulta_fuera_dominio_mock:
+            motivo_abs = (
+                "No te puedo ayudar a ponerle alas ni con temas ajenos porque en el taller "
+                "solo me encargo de la parte eléctrica de la moto."
+            )
+            if format is None:
+                return {"message": {"content": motivo_abs}}
+            respuesta_abstencion = {
+                "parametros_recomendados": {
+                    "corriente_bateria_max_a": 70,
+                    "corriente_fase_max_a": 155,
+                    "field_weakening_pct": 8,
+                    "rampa_acelerador_ms": 400,
+                    "frenada_regenerativa_pct": 15,
+                },
+                "casos_referencia_ids": [],
+                "secciones_wiki_citadas": [],
+                "justificacion_tecnica": motivo_abs,
+                "pasos_guiados_tecnico": [],
+                "recomendacion_aplicable": False,
+                "abstencion": True,
+                "motivo_bloqueo_o_abstencion": motivo_abs,
+            }
+            return {"message": {"content": json.dumps(respuesta_abstencion, ensure_ascii=False)}}
+
+        if format is None:
+            return {
+                "message": {
+                    "content": (
+                        "Para ajustar la corriente de fase y la rampa en esta controladora evitando saturación "
+                        "térmica en el estator, conviene mantener un equilibrio progresivo y vigilar la temperatura."
+                    )
+                }
+            }
+
+        # Respuesta simulada estructurada por defecto respetando la ventana física inyectada en el prompt
         ids_en_prompt = _re.findall(r"TUN-\d{3}", texto_prompt)
         caso_default = ids_en_prompt[0] if ids_en_prompt else "TUN-001"
+        secciones_en_prompt = _re.findall(r"SECCIÓN \d+:[^\n\"|\]]+", texto_prompt)
+        wiki_default = (
+            secciones_en_prompt[0].strip()
+            if secciones_en_prompt
+            else "SECCIÓN 1: Reglas de Seguridad Térmica y Relación Fase/Batería"
+        )
+        m_bat = _re.search(r"Corriente bater[ií]a:\s*\[(\d+)\s*A,\s*(\d+)\s*A\]", texto_prompt)
+        bat_min_prompt = int(m_bat.group(1)) if m_bat else 70
+        bat_max_prompt = int(m_bat.group(2)) if m_bat else 100
+        bat_val = max(bat_min_prompt, min(70, bat_max_prompt))
+        fase_val = max(155, int(bat_val * 2.2))
+
         respuesta_default = {
             "parametros_recomendados": {
-                "corriente_bateria_max_a": 70,
-                "corriente_fase_max_a": 155,
+                "corriente_bateria_max_a": bat_val,
+                "corriente_fase_max_a": fase_val,
                 "field_weakening_pct": 8,
                 "rampa_acelerador_ms": 400,
-                "frenada_regenerativa_pct": 30,
+                "frenada_regenerativa_pct": 15,
             },
             "casos_referencia_ids": [caso_default],
-            "secciones_wiki_citadas": [
-                "SECCIÓN 1: Reglas de Seguridad Térmica y Relación Fase/Batería"
-            ],
-            "justificacion_tecnica": "Ajuste inicial propuesto por LLM simulado.",
+            "secciones_wiki_citadas": [wiki_default],
+            "justificacion_tecnica": (
+                f"Ajuste calculado dentro de la ventana segura con corriente máxima de batería en {bat_val}A, "
+                f"corriente de fase del motor en {fase_val}A, debilitamiento de campo en 8%, "
+                f"rampa del acelerador en 400ms y frenada regenerativa en 15% según {caso_default}."
+            ),
             "pasos_guiados_tecnico": [
-                "1. Paso 1",
-                "2. Paso 2",
-                "3. Paso 3",
+                "1. Sube la motocicleta al caballete y comprueba los sensores del motor.",
+                f"2. Ajusta la corriente máxima de batería en {bat_val}A y la corriente de fase del motor en {fase_val}A.",
+                "3. Configura el debilitamiento de campo en 8% para cuidar la temperatura.",
+                "4. Fija la rampa del acelerador en 400ms y la frenada regenerativa en 15%.",
+                "5. Realiza una vuelta de prueba verificando que el motor no se caliente.",
             ],
+            "recomendacion_aplicable": True,
+            "abstencion": False,
         }
         return {"message": {"content": json.dumps(respuesta_default, ensure_ascii=False)}}
 
@@ -1182,5 +1242,85 @@ def test_lecturas_puras_vector_store_sin_reindexado_ni_rehash_disco(
         "hash_caso": 0,
         "hash_wiki": 0,
     }
+
+
+def test_preservacion_justificacion_y_pasos_llm_y_nota_recorte_guardrail(
+    entorno_aislado_tmp: FakeOllamaClient,
+) -> None:
+    """
+    Verifica que cuando el LLM respeta la ventana física segura inyectada en el prompt,
+    su justificacion_tecnica y pasos_guiados_tecnico se conservan íntegramente sin ser
+    sobreescritos por una plantilla fija, y que solo se añade la nota de ajuste de seguridad
+    cuando un guardrail determinista tiene que recortar un valor numérico.
+    """
+    inicializar_base_vectorial(forzar_reindexado=True)
+    moto = _crear_moto_completa_urbana()
+
+    casos_previos = buscar_casos_similares(moto, "Ajuste urbano progresivo", top_k=3)
+    wiki_previa = buscar_secciones_wiki("Ajuste urbano progresivo", top_k=3)
+    id_caso_real = casos_previos[0]["caso"].id_caso
+    titulo_wiki_real = wiki_previa[0]["titulo_seccion"]
+
+    justificacion_original_llm = (
+        f"Razonamiento propio del LLM: para suavizar la entrega en tráfico urbano con referencia en {id_caso_real}, "
+        "fijamos una corriente máxima de batería en 72A y corriente de fase del motor en 160A con rampa del acelerador en 410ms."
+    )
+    pasos_originales_llm = [
+        "1. Verificar en caballete la alineación de sensores Hall de la Votol EM-150.",
+        "2. Programar corriente máxima de batería en 72A y corriente de fase del motor en 160A.",
+        "3. Configurar debilitamiento de campo en 8%, rampa del acelerador en 410ms y frenada regenerativa en 28%.",
+    ]
+
+    # 1. Cuando los parámetros del LLM están dentro de la ventana física segura: preserva texto y pasos exactos
+    entorno_aislado_tmp.respuesta_chat_personalizada = {
+        "parametros_recomendados": {
+            "corriente_bateria_max_a": 72,
+            "corriente_fase_max_a": 160,
+            "field_weakening_pct": 8,
+            "rampa_acelerador_ms": 410,
+            "frenada_regenerativa_pct": 28,
+        },
+        "casos_referencia_ids": [id_caso_real],
+        "secciones_wiki_citadas": [titulo_wiki_real],
+        "justificacion_tecnica": justificacion_original_llm,
+        "pasos_guiados_tecnico": pasos_originales_llm,
+        "recomendacion_aplicable": True,
+        "abstencion": False,
+    }
+
+    res_intacto = generar_recomendacion_rag(moto, "Ajuste urbano progresivo", exigir_datos_hardware_completos=True)
+    rec_intacto: RecomendacionIA = res_intacto["recomendacion"]
+
+    assert rec_intacto.justificacion_tecnica == justificacion_original_llm
+    assert "Nota de ajuste de seguridad" not in rec_intacto.justificacion_tecnica
+    assert rec_intacto.pasos_guiados_tecnico == pasos_originales_llm
+
+    # 2. Cuando el LLM excede un límite físico (ej. field_weakening_pct=28% > 10% máx urbano): conserva base + añade nota de recorte
+    entorno_aislado_tmp.respuesta_chat_personalizada = {
+        "parametros_recomendados": {
+            "corriente_bateria_max_a": 72,
+            "corriente_fase_max_a": 160,
+            "field_weakening_pct": 28,
+            "rampa_acelerador_ms": 410,
+            "frenada_regenerativa_pct": 25,
+        },
+        "casos_referencia_ids": [id_caso_real],
+        "secciones_wiki_citadas": [titulo_wiki_real],
+        "justificacion_tecnica": f"El modelo sugiere debilitamiento de campo en 28% basándose en {id_caso_real}.",
+        "pasos_guiados_tecnico": ["1. Ajustar debilitamiento de campo en 28% y probar."],
+        "recomendacion_aplicable": True,
+        "abstencion": False,
+    }
+
+    res_recortado = generar_recomendacion_rag(moto, "Ajuste urbano progresivo", exigir_datos_hardware_completos=True)
+    rec_recortado: RecomendacionIA = res_recortado["recomendacion"]
+
+    assert rec_recortado.parametros_recomendados.field_weakening_pct == 10
+    assert "El modelo sugiere debilitamiento de campo en 10%" in rec_recortado.justificacion_tecnica
+    assert "Nota de ajuste de seguridad" in rec_recortado.justificacion_tecnica
+    assert "de 28% a 10%" in rec_recortado.justificacion_tecnica
+    assert rec_recortado.pasos_guiados_tecnico == ["1. Ajustar debilitamiento de campo en 10% y probar."]
+    entorno_aislado_tmp.respuesta_chat_personalizada = None
+
 
 
