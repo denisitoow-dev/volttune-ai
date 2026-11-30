@@ -1131,3 +1131,56 @@ def test_invalidacion_resultado_previo_ui_y_estados_persistencia(
     assert estado_final["indexado_en_chroma"] is True
     assert estado_final["estado"] == "indexado_en_chroma"
 
+
+def test_lecturas_puras_vector_store_sin_reindexado_ni_rehash_disco(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Verifica que buscar_casos_similares() y buscar_secciones_wiki() actúan como operaciones
+    puras de lectura sobre ChromaDB y NO vuelven a invocar inicializar_base_vectorial()
+    ni re-hashean ni leen archivos de disco en cada consulta.
+    """
+    inicializar_base_vectorial(forzar_reindexado=True)
+    moto = _crear_moto_completa_urbana()
+
+    llamadas_disco = {
+        "inicializar_base_vectorial": 0,
+        "cargar_casos_json": 0,
+        "hash_caso": 0,
+        "hash_wiki": 0,
+    }
+
+    def _spy_inicializar(*args: Any, **kwargs: Any) -> dict[str, int]:
+        llamadas_disco["inicializar_base_vectorial"] += 1
+        raise AssertionError("buscar_* no debe invocar inicializar_base_vectorial()")
+
+    def _spy_cargar_json(*args: Any, **kwargs: Any) -> list[CasoTuning]:
+        llamadas_disco["cargar_casos_json"] += 1
+        raise AssertionError("buscar_* no debe leer casos_historicos.json de disco")
+
+    def _spy_hash_caso(*args: Any, **kwargs: Any) -> str:
+        llamadas_disco["hash_caso"] += 1
+        raise AssertionError("buscar_* no debe recalcular huellas SHA-256 de casos")
+
+    def _spy_hash_wiki(*args: Any, **kwargs: Any) -> str:
+        llamadas_disco["hash_wiki"] += 1
+        raise AssertionError("buscar_* no debe recalcular huellas SHA-256 de la Wiki")
+
+    monkeypatch.setattr(vs_mod, "inicializar_base_vectorial", _spy_inicializar)
+    monkeypatch.setattr(vs_mod, "cargar_casos_json", _spy_cargar_json)
+    monkeypatch.setattr(vs_mod, "_calcular_huella_sincronizacion_caso", _spy_hash_caso)
+    monkeypatch.setattr(vs_mod, "_calcular_huella_sincronizacion_wiki", _spy_hash_wiki)
+
+    casos = buscar_casos_similares(moto, "Tirones en ciudad y falta de autonomía", top_k=3)
+    secciones = buscar_secciones_wiki("relación corriente de fase y batería", top_k=2)
+
+    assert len(casos) == 3
+    assert len(secciones) == 2
+    assert llamadas_disco == {
+        "inicializar_base_vectorial": 0,
+        "cargar_casos_json": 0,
+        "hash_caso": 0,
+        "hash_wiki": 0,
+    }
+
+

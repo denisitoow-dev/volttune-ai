@@ -794,6 +794,12 @@ def _mostrar_logo_svg(ruta_svg: Path) -> None:
         st.markdown(f'<div class="volttune-logo-wrap">{contenido_svg}</div>', unsafe_allow_html=True)
 
 
+@st.cache_resource(show_spinner=False)
+def _sincronizar_base_vectorial_arranque(ruta_chroma: str) -> dict[str, int]:
+    """Ejecuta la sincronización inicial con disco una única vez por ruta vectorial al arrancar la aplicación."""
+    return inicializar_base_vectorial(forzar_reindexado=False)
+
+
 def renderizar_sidebar() -> None:
     """Barra lateral minimalista sin subtítulos recargados ni exceso de iconos."""
     ruta_logo = obtener_ruta_raiz() / "app" / "assets" / "logo_volttune.svg"
@@ -804,7 +810,9 @@ def renderizar_sidebar() -> None:
         estado_ollama = verificar_estado_ollama()
         if not st.session_state.get("chroma_inicializado", False):
             try:
-                inicializar_base_vectorial(forzar_reindexado=False)
+                import database.vector_store as _vs_mod
+
+                _sincronizar_base_vectorial_arranque(str(_vs_mod.RUTA_CHROMA))
                 st.session_state["chroma_inicializado"] = True
             except Exception as exc:
                 st.error(f"Error en base de datos: {exc}")

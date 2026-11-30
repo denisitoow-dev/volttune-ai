@@ -620,8 +620,7 @@ def buscar_casos_similares(
     sintoma: str,
     top_k: int = 3,
 ) -> list[dict]:
-    """Busca los casos validados (no en cuarentena) más similares sincronizando antes por huella SHA-256."""
-    inicializar_base_vectorial(forzar_reindexado=False)
+    """Busca en ChromaDB los casos validados (no en cuarentena) más similares en una operación pura de lectura."""
     cliente = obtener_cliente_chroma()
     col_casos, _ = _obtener_colecciones(cliente)
 
@@ -666,8 +665,7 @@ def buscar_casos_similares(
 
 
 def buscar_secciones_wiki(consulta: str, top_k: int = 2) -> list[dict]:
-    """Recupera las secciones más relevantes de la Wiki sincronizando antes por huella SHA-256."""
-    inicializar_base_vectorial(forzar_reindexado=False)
+    """Recupera de ChromaDB las secciones más relevantes de la Wiki en una operación pura de lectura."""
     cliente = obtener_cliente_chroma()
     _, col_wiki = _obtener_colecciones(cliente)
 
