@@ -13,9 +13,9 @@ La puesta a punto de controladoras comerciales (**Fardriver**, **Votol**, **Sabv
 **VoltTune AI** aborda este flujo en cuatro capas locales sin dependencia de APIs externas:
 
 1. **Auditoría de hardware y esquemas tipados (`database/schemas.py`):** Valida con Pydantic v2 las especificaciones del vehículo, límites declarados de BMS/controladora y coherencia térmica, vinculando cada configuración probada mediante una huella SHA-256 determinista (`hash_configuracion_probada`).
-2. **Persistencia vectorial sincronizada (`database/vector_store.py`):** Indexa en **ChromaDB** los casos validados (`TUN-001` a `TUN-008`) y las secciones del manual técnico (`data/wiki_tecnica.md`) usando embeddings locales con `nomic-embed-text`. Incluye sincronización incremental por huella SHA-256, exclusión automática de casos en cuarentena y cola de recuperación ante fallos parciales.
+2. **Persistencia vectorial sincronizada (`database/vector_store.py`):** Indexa en **ChromaDB** los casos validados (`TUN-001` a `TUN-060`) y las secciones del manual técnico (`data/wiki_tecnica.md`) usando embeddings locales con `nomic-embed-text`. Incluye sincronización incremental por huella SHA-256, exclusión automática de casos en cuarentena y cola de recuperación ante fallos parciales.
 3. **Motor RAG con guardrails físicos (`engine/rag_engine.py`):** Recupera casos similares y secciones del manual, consulta el modelo local `llama3.1` en **Ollama** (restringido estrictamente a interfaz *loopback*) y recorta cualquier parámetro fuera de la ventana física segura antes de presentarlo. Filtra citas inventadas y aplica abstención explícita cuando una consulta carece de soporte documental o excede el dominio técnico.
-4. **Interfaz operativa en Streamlit (`app/main.py`):** Permite consultar al asistente conversacional, inspeccionar y editar el hardware del vehículo, comparar curvas de entrega de corriente en rampa de aceleración (0–1000 ms), exportar órdenes de taller (`.md` / `.json`) y registrar nuevos ajustes validados.
+4. **Interfaz operativa modular en Streamlit (`app/main.py` y `app/ui/`):** Permite consultar al asistente conversacional, inspeccionar y editar el hardware del vehículo, comparar curvas de entrega de corriente en rampa de aceleración (0–1000 ms), exportar órdenes de taller (`.md` / `.json`) y registrar nuevos ajustes validados.
 
 ---
 
@@ -24,23 +24,34 @@ La puesta a punto de controladoras comerciales (**Fardriver**, **Votol**, **Sabv
 ```text
 volttune-ai/
 ├── .streamlit/
-│   └── config.toml            # Configuración visual de Streamlit (tema claro)
+│   └── config.toml                # Configuración visual de Streamlit (tema claro)
 ├── app/
 │   ├── assets/
-│   │   └── logo_volttune.svg  # Logotipo vectorial de la interfaz
-│   └── main.py                # Aplicación web interactiva en Streamlit
+│   │   ├── logo_volttune.svg      # Logotipo vectorial de la interfaz
+│   │   └── styles.css             # Hoja de estilos CSS minimalista
+│   ├── ui/
+│   │   ├── __init__.py            # Fachada pública de componentes de interfaz
+│   │   ├── charts.py              # Curvas de entrega de corriente en rampa (0–1000 ms)
+│   │   ├── export.py              # Generación de fichas técnicas (.md) y resúmenes de chat
+│   │   ├── presets.py             # Preajustes de demo, autocompletado y márgenes de hardware
+│   │   ├── session.py             # Gestión de session_state, carga de CSS y ejecución RAG
+│   │   ├── sidebar.py             # Barra lateral, caché de inicialización y controles
+│   │   └── views.py               # Vistas de las pestañas (Asistente, Motocicleta, Curvas, Guardar ajuste)
+│   └── main.py                    # Punto de entrada ligero y orquestador de pestañas en Streamlit
 ├── data/
-│   ├── casos_historicos.json  # Dataset sintético de casos de calibración validados
-│   └── wiki_tecnica.md        # Manual técnico sintético de calibración y límites por controladora
+│   ├── casos_historicos.json      # Dataset sintético de 60 casos de calibración (54 activos + 6 en cuarentena)
+│   └── wiki_tecnica.md            # Manual técnico sintético de calibración y límites por controladora
 ├── database/
 │   ├── __init__.py
-│   ├── schemas.py             # Modelos Pydantic v2, catálogo de controladoras y validación física
-│   └── vector_store.py        # Cliente ChromaDB, sincronización SHA-256 y guardado transaccional
+│   ├── schemas.py                 # Modelos Pydantic v2, catálogo de controladoras y validación física
+│   └── vector_store.py            # Cliente ChromaDB, sincronización SHA-256 y guardado transaccional
 ├── engine/
 │   ├── __init__.py
-│   └── rag_engine.py          # Orquestación RAG, guardrails deterministas y verificación de citas
-├── requirements.txt           # Dependencias de Python
-└── test_calidad.py            # Suite de pruebas unitarias, de integración y regresión (pytest)
+│   └── rag_engine.py              # Orquestación RAG, guardrails deterministas y verificación de citas
+├── scripts/
+│   └── seed_synthetic_cases.py    # Generador determinista y reproducible de los 60 casos sintéticos
+├── requirements.txt               # Dependencias directas acotadas con límite superior SemVer
+└── test_calidad.py                # Suite de 24 pruebas unitarias, de integración y regresión (pytest)
 ```
 
 ---
@@ -83,7 +94,7 @@ Clona el repositorio y sitúa la terminal en la carpeta raíz (`volttune-ai`):
 ## 4. Ejecución de Tests y Arranque
 
 ### Suite de pruebas automatizadas
-La suite de `pytest` ejecuta 22 pruebas aisladas (utilizando directorios temporales `tmp_path`, instancias efímeras de ChromaDB y un cliente Ollama simulado en memoria para no alterar los datos del repositorio ni requerir conexión durante los tests):
+La suite de `pytest` ejecuta 24 pruebas aisladas (utilizando directorios temporales `tmp_path`, instancias efímeras de ChromaDB y un cliente Ollama simulado en memoria para no alterar los datos del repositorio ni requerir conexión durante los tests):
 
 ```bash
 pytest test_calidad.py -v
