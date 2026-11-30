@@ -1,0 +1,318 @@
+/* 1. Variables base claras y tipografía estilo Apple/Claude */
+:root, .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"],
+[data-testid="stSidebar"], [data-testid="stBottom"] {
+    color-scheme: light !important;
+    --text-color: #1D1D1F !important;
+    --background-color: #FFFFFF !important;
+    --secondary-background-color: #F5F5F7 !important;
+    --primary-color: #00C853 !important;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif !important;
+    color: #1D1D1F !important;
+    -webkit-font-smoothing: antialiased;
+}
+
+.stApp, [data-testid="stAppViewContainer"] {
+    background-color: #FFFFFF !important;
+    color: #1D1D1F !important;
+}
+header[data-testid="stHeader"] {
+    background-color: rgba(255, 255, 255, 0.88) !important;
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid #F0F0F2 !important;
+}
+header[data-testid="stHeader"] * {
+    color: #1D1D1F !important;
+}
+.block-container {
+    padding-top: 3.4rem !important;
+    padding-bottom: 4.5rem !important;
+    max-width: 820px !important;
+}
+
+/* 2. Texto y código inline limpios */
+h1, h2, h3, h4, h5, h6,
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stMarkdownContainer"] span,
+[data-testid="stWidgetLabel"] p,
+label {
+    color: #1D1D1F !important;
+}
+[data-testid="stCaptionContainer"],
+[data-testid="stCaptionContainer"] p,
+[data-testid="stCaptionContainer"] span {
+    color: #6E6E73 !important;
+    font-size: 0.81rem !important;
+}
+[data-testid="stMarkdownContainer"] code {
+    background-color: #F5F5F7 !important;
+    color: #1D1D1F !important;
+    padding: 2px 6px !important;
+    border-radius: 5px !important;
+    border: none !important;
+    font-size: 0.85em !important;
+}
+
+/* 3. Barra lateral sobria estilo Claude/ChatGPT (#F9F9FB) */
+[data-testid="stSidebar"], [data-testid="stSidebar"] > div:first-child {
+    background-color: #F9F9FB !important;
+    border-right: 1px solid #E8E8ED !important;
+}
+[data-testid="stSidebar"] .block-container {
+    padding-top: 1.4rem !important;
+    padding-left: 1.1rem !important;
+    padding-right: 1.1rem !important;
+}
+.volttune-logo-wrap {
+    max-width: 210px;
+    margin-bottom: 14px;
+}
+
+/* 4. Estado compacto en 1 línea */
+.volttune-status-widget {
+    background-color: #FFFFFF;
+    border: 1px solid #E8E8ED;
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin: 4px 0 16px 0;
+}
+.volttune-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 0;
+    font-size: 0.77rem;
+    white-space: nowrap;
+}
+.volttune-status-left {
+    display: inline-flex;
+    align-items: center;
+    font-weight: 500;
+    color: #1D1D1F;
+}
+.volttune-status-right {
+    color: #6E6E73;
+    font-size: 0.74rem;
+}
+.volttune-dot-green {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: #00C853;
+    margin-right: 7px;
+}
+.volttune-dot-red {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: #FF3B30;
+    margin-right: 7px;
+}
+
+/* 5. Inputs y selectores estilo Apple */
+[data-baseweb="select"] > div,
+[data-baseweb="input"] > div,
+[data-baseweb="base-input"],
+[data-baseweb="textarea"] {
+    background-color: #FFFFFF !important;
+    color: #1D1D1F !important;
+    border: 1px solid #D2D2D7 !important;
+    border-radius: 10px !important;
+}
+[data-baseweb="select"] *,
+[data-baseweb="input"] input,
+[data-baseweb="textarea"] textarea {
+    color: #1D1D1F !important;
+    -webkit-text-fill-color: #1D1D1F !important;
+    background-color: transparent !important;
+}
+[data-baseweb="popover"] *, [role="listbox"] * {
+    background-color: #FFFFFF !important;
+    color: #1D1D1F !important;
+}
+
+/* 6. Cabecera discreta de Moto Activa */
+.volttune-context-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #F5F5F7;
+    border-radius: 10px;
+    padding: 9px 14px;
+    margin-bottom: 12px;
+}
+.volttune-context-title {
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: #1D1D1F !important;
+    margin: 0;
+}
+.volttune-pill-active {
+    background-color: #E8F8EE !important;
+    color: #065F46 !important;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+/* 7. Pestañas tipo Segmented Control de Apple */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 4px !important;
+    background-color: #F5F5F7 !important;
+    padding: 4px !important;
+    border-radius: 10px !important;
+    border: none !important;
+}
+.stTabs [data-baseweb="tab-border"],
+.stTabs [data-baseweb="tab-highlight"] {
+    display: none !important;
+}
+.stTabs [data-baseweb="tab"] {
+    border-radius: 7px !important;
+    padding: 6px 16px !important;
+    font-size: 0.82rem !important;
+    font-weight: 500 !important;
+    color: #6E6E73 !important;
+    background-color: transparent !important;
+    border: none !important;
+}
+.stTabs [aria-selected="true"] {
+    background-color: #FFFFFF !important;
+    color: #1D1D1F !important;
+    font-weight: 600 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 8. Mensajes de Chat sin avatares infantiles de robot y con lectura limpia */
+[data-testid="stChatMessageAvatarUser"],
+[data-testid="stChatMessageAvatarAssistant"],
+[data-testid="chatAvatarIcon-user"],
+[data-testid="chatAvatarIcon-assistant"] {
+    display: none !important;
+}
+[data-testid="stChatMessage"] {
+    background-color: transparent !important;
+    border: none !important;
+    border-bottom: 1px solid #F2F2F5 !important;
+    border-radius: 0 !important;
+    padding: 16px 4px !important;
+    margin-bottom: 4px !important;
+    box-shadow: none !important;
+}
+[data-testid="stChatMessage"] p {
+    color: #1D1D1F !important;
+    font-size: 0.96rem !important;
+    line-height: 1.62 !important;
+}
+
+/* 9. Barra de Prompt inferior estilo ChatGPT / Claude */
+[data-testid="stBottom"],
+[data-testid="stBottom"] > div,
+[data-testid="stBottomBlockContainer"] {
+    background-color: #FFFFFF !important;
+}
+[data-testid="stChatInput"] {
+    background-color: #F4F4F5 !important;
+    border: 1px solid #E4E4E7 !important;
+    border-radius: 24px !important;
+    padding: 3px 8px !important;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04) !important;
+}
+[data-testid="stChatInput"] > div {
+    background-color: transparent !important;
+    border: none !important;
+}
+[data-testid="stChatInput"] textarea {
+    color: #1D1D1F !important;
+    -webkit-text-fill-color: #1D1D1F !important;
+    background-color: transparent !important;
+    font-size: 0.93rem !important;
+}
+[data-testid="stChatInput"] textarea::placeholder {
+    color: #86868B !important;
+    -webkit-text-fill-color: #86868B !important;
+}
+[data-testid="stChatInputSubmitButton"] {
+    background-color: #212121 !important;
+    color: #00E676 !important;
+    border-radius: 50% !important;
+}
+[data-testid="stChatInputSubmitButton"] svg {
+    fill: #00E676 !important;
+    color: #00E676 !important;
+}
+
+/* 10. Botones sobrios */
+.stButton > button,
+.stDownloadButton > button {
+    border-radius: 999px !important;
+    font-size: 0.81rem !important;
+    font-weight: 500 !important;
+    padding: 0.42rem 0.9rem !important;
+    transition: all 0.15s ease !important;
+}
+.stButton > button[kind="primary"] {
+    background-color: #212121 !important;
+    color: #FFFFFF !important;
+    border: 1px solid #212121 !important;
+    border-radius: 10px !important;
+}
+.stButton > button[kind="primary"] p,
+.stButton > button[kind="primary"] span {
+    color: #FFFFFF !important;
+}
+.stButton > button[kind="primary"]:hover {
+    background-color: #333336 !important;
+}
+.stButton > button[kind="secondary"],
+.stDownloadButton > button {
+    background-color: #FFFFFF !important;
+    color: #1D1D1F !important;
+    border: 1px solid #E5E5EA !important;
+    box-shadow: none !important;
+}
+.stButton > button[kind="secondary"] p,
+.stButton > button[kind="secondary"] span,
+.stDownloadButton > button p,
+.stDownloadButton > button span {
+    color: #1D1D1F !important;
+}
+.stButton > button[kind="secondary"]:hover,
+.stDownloadButton > button:hover {
+    background-color: #F5F5F7 !important;
+    border-color: #D2D2D7 !important;
+}
+
+/* 11. Tarjetas de parámetros limpias y sin ruido */
+[data-testid="stMetric"] {
+    background-color: #F9F9FB !important;
+    border: 1px solid #ECECEF !important;
+    border-radius: 12px !important;
+    padding: 12px 14px !important;
+}
+[data-testid="stMetricLabel"] p {
+    color: #6E6E73 !important;
+    font-size: 0.76rem !important;
+    font-weight: 500 !important;
+}
+[data-testid="stMetricValue"] div {
+    color: #1D1D1F !important;
+    font-size: 1.25rem !important;
+    font-weight: 600 !important;
+}
+[data-testid="stExpander"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #ECECEF !important;
+    border-radius: 12px !important;
+    margin-top: 8px !important;
+    margin-bottom: 8px !important;
+}
+[data-testid="stExpander"] summary p {
+    color: #1D1D1F !important;
+    font-size: 0.85rem !important;
+    font-weight: 500 !important;
+}
