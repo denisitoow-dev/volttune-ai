@@ -1,3 +1,5 @@
+![Tests de Calidad](https://github.com/denisitoow-dev/volttune-ai/actions/workflows/ci.yml/badge.svg)
+
 # VoltTune AI — Asistente Local de Calibración para Controladoras EV
 
 **VoltTune AI** es una herramienta de ingeniería y soporte técnico diseñada para asistir en la parametrización de controladoras de motocicletas eléctricas (BLDC / PMSM) en taller. Combina recuperación semántica local (RAG) sobre documentación técnica e historial de configuraciones con un motor de validación determinista (*guardrails* físicos y térmicos).
