@@ -19,6 +19,22 @@ La puesta a punto de controladoras comerciales (**Fardriver**, **Votol**, **Sabv
 3. **Motor RAG con guardrails físicos (`engine/rag_engine.py`):** Recupera casos similares y secciones del manual, consulta el modelo local `llama3.1` en **Ollama** (restringido estrictamente a interfaz *loopback*) y recorta cualquier parámetro fuera de la ventana física segura antes de presentarlo. Filtra citas inventadas y aplica abstención explícita cuando una consulta carece de soporte documental o excede el dominio técnico.
 4. **Interfaz operativa modular en Streamlit (`app/main.py` y `app/ui/`):** Permite consultar al asistente conversacional, inspeccionar y editar el hardware del vehículo, comparar curvas de entrega de corriente en rampa de aceleración (0–1000 ms), exportar órdenes de taller (`.md` / `.json`) y registrar nuevos ajustes validados.
 
+### Arquitectura
+
+```mermaid
+flowchart LR
+    UI["Streamlit UI (app/ui)"] --> Boot{"Cold Start"}
+    Boot -. "Sync SHA-256 (@st.cache_resource)" .-> Chroma[("ChromaDB<br/>60 casos + Wiki")]
+    UI --> Phys["1. Ventana Física Segura<br/>(Pydantic v2)"]
+    Phys --> Ret["2. Retrieval Puro<br/>(Umbral coseno + Re-ranking)"]
+    Chroma --> Ret
+    Ret --> LLM["3. Ollama Llama 3.1<br/>(Structured Output)"]
+    Phys --> LLM
+    LLM --> Guard["4. Guardrails Deterministas<br/>+ Verificación de Citas"]
+    Guard --> Out["Orden de Taller<br/>(.md / SHA-256)"]
+    Out -. "Write-Through + Outbox" .-> JSON[("casos_historicos.json")]
+```
+
 ---
 
 ## 2. Vista Previa de la Interfaz
